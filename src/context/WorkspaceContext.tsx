@@ -1,3 +1,5 @@
+import { hourlyIntervalMs } from '../lib/campaignPacing';
+import { usesPostgres } from "../lib/workspaceStorage";
 import { apiFetch, backendUrl } from '../lib/backend';
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import type { User } from 'firebase/auth';
@@ -136,6 +138,11 @@ interface WorkspaceContextValue {
 
 const WorkspaceContext = createContext<WorkspaceContextValue | null>(null);
 
+function sentOnCurrentDay(account: SenderAccount): number {
+  return account.lastSentAt && account.lastSentAt.slice(0, 10) !== new Date().toISOString().slice(0, 10)
+    ? 0 : account.sentToday;
+}
+
 export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
   const [user, setUser] = useState<User | null>(null);
   const [authReady, setAuthReady] = useState(false);
@@ -166,6 +173,13 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
   conversationsRef.current = conversations;
 
   const rotationIndexRef = useRef<Record<ChannelType, number>>({ WHATSAPP: 0, GMAIL: 0 });
+  const gmailNextAllowedRef = useRef(new Map<string, number>());
+  const busyCampaignAccountsRef = useRef(new Set<string>());
+  const campaignRunsRef = useRef(new Map<string, {
+    paused: boolean;
+    processing: boolean;
+    schedule: (delay: number) => void;
+  }>());
   const activeCampaignWorkersRef = useRef<Map<string, ReturnType<typeof setTimeout>>>(new Map());
 
   const notify = useCallback((text: string, type: 'success' | 'error' | 'info' = 'info') => {
@@ -189,6 +203,8 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
     }
     return set;
   }, [outreachLogs]);
+  const contactedRef = useRef(contactedIdentifiersSet);
+  contactedRef.current = contactedIdentifiersSet;
 
   const syncCacheForList = useCallback((uid: string, listId: string, updatedAllLeads: Lead[], explicitList?: LeadList) => {
     const listObj = explicitList || leadListsRef.current.find((l) => l.id === listId);
@@ -258,7 +274,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
   }, [notify]);
 
   useEffect(() => {
-    void testFirestoreConnection();
+    if (!usesPostgres) void testFirestoreConnection();
     const unsub = onAuthStateChanged(auth, (fbUser) => {
       setUser(fbUser);
       setAuthReady(true);
@@ -471,6 +487,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
       clearTimeout(timer);
     }
     activeCampaignWorkersRef.current.clear();
+    campaignRunsRef.current.clear();
     await signOutWorkspace();
     setSettings(null);
     setLeadLists([]);
@@ -682,7 +699,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
         return { ok: false, error: `Lead has no ${channel === 'WHATSAPP' ? 'phone number' : 'email address'}.` };
       }
 
-      if (!params.skipExclusionCheck && (lead.doNotContact || contactedIdentifiersSet.has(recipientIdentifier.toLowerCase()))) {
+      if (!params.skipExclusionCheck && (lead.doNotContact || contactedRef.current.has(recipientIdentifier.toLowerCase()))) {
         await createOutreachLog(user.uid, {
           leadId: lead.id,
           leadName: lead.businessName,
@@ -749,6 +766,8 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
         resolvedThreadId = data.threadId || resolvedThreadId;
       }
 
+      contactedRef.current.add(recipientIdentifier.toLowerCase());
+
       // Record permanent OutreachLog
       const log = await createOutreachLog(user.uid, {
         leadId: lead.id,
@@ -769,13 +788,16 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
 
       // Update sender quota & sticky-sender + state on lead
       const nowIso = new Date().toISOString();
+      const currentAccount = senderAccountsRef.current.find((a) => a.id === account.id) || account;
+      const sentToday = sentOnCurrentDay(currentAccount) + 1;
       await updateSenderAccount(account.id, {
-        sentToday: account.sentToday + 1,
+        sentToday,
         lastSentAt: nowIso,
       });
-      setSenderAccounts((prev) =>
-        prev.map((a) => (a.id === account.id ? { ...a, sentToday: a.sentToday + 1, lastSentAt: nowIso } : a))
-      );
+      const applyCount = (accounts: SenderAccount[]) =>
+        accounts.map((a) => a.id === account.id ? { ...a, sentToday, lastSentAt: nowIso } : a);
+      senderAccountsRef.current = applyCount(senderAccountsRef.current);
+      setSenderAccounts(applyCount);
 
       const nextLeadState: PipelineState =
         lead.pipelineState === 'NEW_LEAD' ? 'FOLLOW_UP' : lead.pipelineState;
@@ -834,35 +856,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
       setConversations((prev) => [savedConv, ...prev.filter((c) => c.id !== convId)]);
       return { ok: true, conversationId: convId };
     },
-    [contactedIdentifiersSet, conversations, user]
-  );
-
-  const pickRotatedAccount = useCallback(
-    (channel: ChannelType, selectedIds: string[], lead: Lead): SenderAccount | null => {
-      const pool = senderAccounts.filter(
-        (a) =>
-          a.channel === channel &&
-          a.isActive &&
-          a.sentToday < a.dailyLimit &&
-          (selectedIds.length === 0 || selectedIds.includes(a.id))
-      );
-      if (pool.length === 0) return null;
-
-      if (settings?.stickySenderEnabled) {
-        const stickyId = channel === 'WHATSAPP' ? lead.stickyWhatsappAccountId : lead.stickyGmailAccountId;
-        const sticky = pool.find((a) => a.id === stickyId);
-        if (sticky) return sticky;
-      }
-
-      if (settings?.rotationStrategy === 'LEAST_USED') {
-        return [...pool].sort((a, b) => a.sentToday - b.sentToday)[0] ?? null;
-      }
-
-      const idx = rotationIndexRef.current[channel] % pool.length;
-      rotationIndexRef.current[channel] += 1;
-      return pool[idx] ?? null;
-    },
-    [senderAccounts, settings?.rotationStrategy, settings?.stickySenderEnabled]
+    [conversations, user]
   );
 
   const launchLiveCampaign: WorkspaceContextValue['launchLiveCampaign'] = useCallback(
@@ -891,88 +885,143 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
       setCampaigns((prev) => [created, ...prev]);
       notify(`Campaign "${created.name}" launched live`, 'success');
 
-      // Run campaign queue sequentially with configured delay
       const queue = [...input.eligibleLeads];
       let sentSoFar = 0;
+      const isGmail = input.channel === 'GMAIL';
+      const interval = hourlyIntervalMs(input.emailsPerHour);
+      const run = {
+        paused: false,
+        processing: false,
+        schedule(delay: number) {
+          if (run.paused || run.processing || campaignRunsRef.current.get(created.id) !== run) return;
+          const existing = activeCampaignWorkersRef.current.get(created.id);
+          if (existing !== undefined) clearTimeout(existing);
+          const timer = setTimeout(() => {
+            activeCampaignWorkersRef.current.delete(created.id);
+            void processNext();
+          }, delay);
+          activeCampaignWorkersRef.current.set(created.id, timer);
+        },
+      };
+
+      const saveStatus = async (status: Campaign['status']) => {
+        await updateCampaign(created.id, { status, sentCount: sentSoFar });
+        setCampaigns((prev) => prev.map((c) => c.id === created.id ? { ...c, status, sentCount: sentSoFar } : c));
+      };
 
       const processNext = async () => {
-        if (queue.length === 0) {
-          await updateCampaign(created.id, { status: 'COMPLETED', sentCount: sentSoFar });
-          setCampaigns((prev) =>
-            prev.map((c) => (c.id === created.id ? { ...c, status: 'COMPLETED', sentCount: sentSoFar } : c))
-          );
-          activeCampaignWorkersRef.current.delete(created.id);
+        if (run.paused || run.processing || campaignRunsRef.current.get(created.id) !== run) return;
+        if (!queue.length) {
+          try {
+            await saveStatus('COMPLETED');
+            campaignRunsRef.current.delete(created.id);
+          } catch {
+            notify('Could not save campaign completion.', 'error');
+          }
+          return;
+        }
+        const pool = senderAccountsRef.current.filter((a) =>
+          a.channel === input.channel && a.isActive && sentOnCurrentDay(a) < a.dailyLimit &&
+          (!input.selectedAccountIds.length || input.selectedAccountIds.includes(a.id)) &&
+          (isGmail ? Boolean(getGmailTokenForEmail(a.identifier)) : a.status === 'CONNECTED')
+        );
+        if (!pool.length) {
+          run.paused = true;
+          notify('Campaign paused. Connect an eligible sender with remaining daily capacity.', 'error');
+          await saveStatus('PAUSED').catch(() => undefined);
           return;
         }
 
-        const lead = queue.shift()!;
-        const account = pickRotatedAccount(input.channel, input.selectedAccountIds, lead);
-        if (account) {
-          const subject = renderTemplateForLead(input.subjectTemplate, lead);
-          const body = renderTemplateForLead(input.bodyTemplate, lead);
+        const now = Date.now();
+        const availableAt = (account: SenderAccount) => isGmail
+          ? Math.max(gmailNextAllowedRef.current.get(account.id) || 0, (Date.parse(account.lastSentAt) || 0) + interval)
+          : 0;
+        const idle = pool.filter((a) => !busyCampaignAccountsRef.current.has(a.id));
+        const ready = idle.filter((a) => availableAt(a) <= now);
+        if (!ready.length) {
+          const wait = idle.length ? Math.max(10, Math.min(...idle.map(availableAt)) - now) : 250;
+          run.schedule(wait);
+          return;
+        }
+
+        const lead = leadsRef.current.find((item) => item.id === queue[0].id) || queue[0];
+        const stickyId = isGmail ? lead.stickyGmailAccountId : lead.stickyWhatsappAccountId;
+        const sticky = settings?.stickySenderEnabled ? ready.find((a) => a.id === stickyId) : undefined;
+        const account = sticky || (settings?.rotationStrategy === 'LEAST_USED'
+          ? [...ready].sort((a, b) => sentOnCurrentDay(a) - sentOnCurrentDay(b))[0]
+          : ready[rotationIndexRef.current[input.channel]++ % ready.length]);
+        run.processing = true;
+        busyCampaignAccountsRef.current.add(account.id);
+        if (isGmail) gmailNextAllowedRef.current.set(account.id, now + interval);
+        queue.shift();
+        try {
           const result = await sendDirectMessage({
             lead,
             channel: input.channel,
             account,
-            subject,
-            body,
+            subject: renderTemplateForLead(input.subjectTemplate, lead),
+            body: renderTemplateForLead(input.bodyTemplate, lead),
             campaignId: created.id,
           });
-          if (result.ok) {
-            sentSoFar += 1;
-            await updateCampaign(created.id, { sentCount: sentSoFar });
-            setCampaigns((prev) =>
-              prev.map((c) => (c.id === created.id ? { ...c, sentCount: sentSoFar } : c))
-            );
+          if (!result.ok && !result.skipped) {
+            queue.unshift(lead);
+            throw new Error(result.error || 'Message could not be sent');
           }
+          if (result.ok) {
+            sentSoFar++;
+            await updateCampaign(created.id, { sentCount: sentSoFar });
+            setCampaigns((prev) => prev.map((c) => c.id === created.id ? { ...c, sentCount: sentSoFar } : c));
+          }
+        } catch (error) {
+          if (campaignRunsRef.current.get(created.id) === run) {
+            run.paused = true;
+            notify(`Campaign paused. ${error instanceof Error ? error.message : 'Send failed'}`, 'error');
+            await saveStatus('PAUSED').catch(() => undefined);
+          }
+        } finally {
+          run.processing = false;
+          busyCampaignAccountsRef.current.delete(account.id);
         }
 
-        const minMs = Math.max(2, input.delayMinSec) * 1000;
-        const maxMs = Math.max(minMs, input.delayMaxSec * 1000);
-        const waitMs = Math.floor(minMs + Math.random() * (maxMs - minMs));
-        const timer = setTimeout(() => {
-          void processNext();
-        }, waitMs);
-        activeCampaignWorkersRef.current.set(created.id, timer);
+        const min = Math.max(isGmail ? 0 : 2, input.delayMinSec);
+        const max = Math.max(min, input.delayMaxSec);
+        const customDelay = (min + Math.random() * (max - min)) * 1000;
+        run.schedule(queue.length ? Math.max(customDelay, isGmail ? Math.ceil(interval / pool.length) : 0) : 0);
       };
 
-      if (queue.length > 0) {
-        const firstTimer = setTimeout(() => {
-          void processNext();
-        }, 800);
-        activeCampaignWorkersRef.current.set(created.id, firstTimer);
-      }
-
+      campaignRunsRef.current.set(created.id, run);
+      run.schedule(0);
       return created;
     },
-    [notify, pickRotatedAccount, sendDirectMessage, user]
+    [notify, sendDirectMessage, settings?.rotationStrategy, settings?.stickySenderEnabled, user]
   );
 
   const toggleCampaignStatus = useCallback(async (campaign: Campaign) => {
-    const nextStatus = campaign.status === 'LIVE' ? 'PAUSED' : 'LIVE';
-    if (nextStatus === 'PAUSED') {
-      const timer = activeCampaignWorkersRef.current.get(campaign.id);
-      if (timer) {
-        clearTimeout(timer);
-        activeCampaignWorkersRef.current.delete(campaign.id);
-      }
+    const run = campaignRunsRef.current.get(campaign.id);
+    if (!run) {
+      notify('This campaign has no active queue in this browser tab.', 'error');
+      return;
     }
-    await updateCampaign(campaign.id, { status: nextStatus });
-    setCampaigns((prev) =>
-      prev.map((c) => (c.id === campaign.id ? { ...c, status: nextStatus } : c))
-    );
-  }, []);
-
-  const stopCampaign = useCallback(async (campaign: Campaign) => {
-    const timer = activeCampaignWorkersRef.current.get(campaign.id);
-    if (timer) {
-      clearTimeout(timer);
+    const nextStatus = campaign.status === 'LIVE' ? 'PAUSED' : 'LIVE';
+    run.paused = nextStatus === 'PAUSED';
+    if (run.paused) {
+      clearTimeout(activeCampaignWorkersRef.current.get(campaign.id));
       activeCampaignWorkersRef.current.delete(campaign.id);
     }
+    try {
+      await updateCampaign(campaign.id, { status: nextStatus });
+      setCampaigns((prev) => prev.map((c) => c.id === campaign.id ? { ...c, status: nextStatus } : c));
+    } finally {
+      if (!run.paused) run.schedule(0);
+    }
+  }, [notify]);
+
+  const stopCampaign = useCallback(async (campaign: Campaign) => {
+    clearTimeout(activeCampaignWorkersRef.current.get(campaign.id));
+    activeCampaignWorkersRef.current.delete(campaign.id);
+    campaignRunsRef.current.delete(campaign.id);
     await updateCampaign(campaign.id, { status: 'STOPPED' });
-    setCampaigns((prev) =>
-      prev.map((c) => (c.id === campaign.id ? { ...c, status: 'STOPPED' } : c))
-    );
+    setCampaigns((prev) => prev.map((c) => c.id === campaign.id ? { ...c, status: 'STOPPED' } : c));
   }, []);
 
   const savePipeline = useCallback(

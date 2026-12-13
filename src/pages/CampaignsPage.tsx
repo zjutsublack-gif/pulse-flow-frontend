@@ -1,3 +1,4 @@
+import { campaignCycleHours, hourlyIntervalMs } from '../lib/campaignPacing';
 import { apiFetch } from '../lib/backend';
 import { useMemo, useState } from 'react';
 import {
@@ -54,6 +55,7 @@ export function CampaignsPage({ onNavigate, onOpenCsvModal }: CampaignsPageProps
     'Just bumping this up in case it got buried — happy to send over a quick mockup for {{businessName}}.'
   );
   const [emailsPerHour, setEmailsPerHour] = useState(25);
+  const [customDelay, setCustomDelay] = useState(0);
   const [delayMinSec, setDelayMinSec] = useState(45);
   const [delayMaxSec, setDelayMaxSec] = useState(140);
   const [launching, setLaunching] = useState(false);
@@ -129,10 +131,9 @@ export function CampaignsPage({ onNavigate, onOpenCsvModal }: CampaignsPageProps
     [channelAccounts, effectiveAccountIds]
   );
 
-  const cycleHours = useMemo(() => {
-    const perHourTotal = Math.max(1, emailsPerHour * Math.max(1, effectiveAccountIds.length));
-    return (audienceStats.eligible.length / perHourTotal).toFixed(1);
-  }, [audienceStats.eligible.length, effectiveAccountIds.length, emailsPerHour]);
+  const cycleHours = channel === 'GMAIL'
+    ? campaignCycleHours(audienceStats.eligible.length, effectiveAccountIds.length, emailsPerHour, customDelay)
+    : audienceStats.eligible.length * (delayMinSec + Math.max(delayMinSec, delayMaxSec)) / 7200;
 
   const handleLaunch = async () => {
     if (effectiveAccountIds.length === 0) {
@@ -155,8 +156,8 @@ export function CampaignsPage({ onNavigate, onOpenCsvModal }: CampaignsPageProps
         bodyTemplate,
         followUpTemplate,
         emailsPerHour,
-        delayMinSec,
-        delayMaxSec,
+        delayMinSec: channel === 'GMAIL' ? customDelay : delayMinSec,
+        delayMaxSec: channel === 'GMAIL' ? customDelay : delayMaxSec,
         eligibleLeads: audienceStats.eligible,
         excludedCount: audienceStats.excludedCount,
       });
@@ -545,14 +546,27 @@ export function CampaignsPage({ onNavigate, onOpenCsvModal }: CampaignsPageProps
                 </div>
                 <input
                   type="range"
-                  min={5}
-                  max={60}
+                  min={1}
+                  max={600}
                   value={emailsPerHour}
                   onChange={(e) => setEmailsPerHour(Number(e.target.value))}
                   className="w-full accent-[#5B5CE6]"
                 />
               </div>
 
+              {channel === 'GMAIL' ? (
+                <div>
+                  <label htmlFor="campaign-custom-delay" className="block text-xs font-semibold text-zinc-600 mb-2">
+                    Custom delay between sends (seconds)
+                  </label>
+                  <input id="campaign-custom-delay" type="number" min={0} max={3600}
+                    value={customDelay}
+                    onChange={(e) => setCustomDelay(Math.min(3600, Math.max(0, Number(e.target.value) || 0)))}
+                    className="w-full h-10 px-3 rounded-xl border border-black/10 text-xs tabular-nums"
+                  />
+                  <p className="mt-1 text-xs text-zinc-500">0 uses automatic pacing.</p>
+                </div>
+              ) : (
               <div>
                 <label className="block text-xs font-semibold text-zinc-600 mb-2">
                   Randomized Delay Window (seconds)
@@ -575,12 +589,13 @@ export function CampaignsPage({ onNavigate, onOpenCsvModal }: CampaignsPageProps
                   />
                 </div>
               </div>
+              )}
             </div>
 
             <div className="grid grid-cols-2 gap-4 pt-2 border-t border-black/5">
               <div>
-                <p className="text-[11px] font-semibold text-zinc-400">CYCLE TIME</p>
-                <p className="text-xl font-bold tabular-nums text-[#18181B]">{cycleHours} hrs</p>
+                <p className="text-[11px] font-semibold text-zinc-400">ESTIMATED CYCLE TIME</p>
+                <p className="text-xl font-bold tabular-nums text-[#18181B]">{cycleHours.toFixed(1)} hrs</p>
               </div>
               <div>
                 <p className="text-[11px] font-semibold text-zinc-400">DAILY POOL LIMIT</p>
@@ -595,6 +610,7 @@ export function CampaignsPage({ onNavigate, onOpenCsvModal }: CampaignsPageProps
               <strong className="text-[#18181B]">{effectiveAccountIds.length}</strong> active{' '}
               {channel === 'GMAIL' ? 'Gmail' : 'WhatsApp'} accounts for{' '}
               <strong className="text-[#18181B]">{audienceStats.eligible.length}</strong> eligible contacts.{' '}
+              {channel === 'GMAIL' && `Each account waits at least ${hourlyIntervalMs(emailsPerHour) / 1000}s between emails. Actual volume depends on account caps and provider limits. `}
               <strong className="text-orange-600">{audienceStats.excludedCount}</strong> previously contacted or DNC leads were automatically excluded.
             </div>
           </div>

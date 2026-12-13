@@ -1,4 +1,5 @@
 import {
+  usesPostgres,
   collection,
   doc,
   getDoc,
@@ -16,7 +17,7 @@ import {
   type QuerySnapshot,
   type QueryDocumentSnapshot,
   type DocumentData,
-} from 'firebase/firestore';
+} from './workspaceStorage';
 import { db, handleFirestoreError, isFirestoreQuotaError, OperationType } from './firebase.ts';
 import {
   deleteCachedList,
@@ -280,6 +281,27 @@ export async function createLeadListWithLeads(params: {
     dealValue: Math.max(0, Number.isFinite(Number(lead.dealValue)) ? Number(lead.dealValue) : 0),
     notes: String(lead.notes || '').slice(0, 4000),
   }));
+
+  if (usesPostgres) {
+    let saved = 0;
+    const batchSize = 500;
+    while (saved < prepared.length) {
+      if (params.signal?.aborted) throw new DOMException('Upload cancelled', 'AbortError');
+      const rows = prepared.slice(saved, saved + batchSize);
+      const batch = writeBatch(db);
+      for (const lead of rows) {
+        batch.set(doc(db, 'leads', lead.id), {
+          ...lead,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      }
+      await batch.commit();
+      saved += rows.length;
+      params.onProgress?.(saved, prepared.length);
+    }
+    return { list: listDoc, leads: prepared, chunkMap: {} };
+  }
 
   const MAX_LEADS_PER_CHUNK = 100;
   const MAX_BYTES_PER_CHUNK = 320_000;

@@ -1,6 +1,7 @@
 import type { Lead } from '../types/index.ts';
 
-const DB_NAME = 'pulseflow_lead_cache_v1';
+const DB_NAME = import.meta.env.VITE_WORKSPACE_STORAGE === 'postgres'
+  ? 'pulseflow_postgres_lead_cache_v1' : 'pulseflow_lead_cache_v1';
 const STORE_NAME = 'listLeads';
 const DB_VERSION = 1;
 
