@@ -221,9 +221,13 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
     }
   }, []);
 
+  const signInInProgress = useRef(false);
+  const refreshVersion = useRef(0);
   const refreshWorkspace = useCallback(async () => {
     const currentUser = auth.currentUser;
     if (!currentUser) return;
+    const generation = ++refreshVersion.current;
+    const stillCurrent = () => generation === refreshVersion.current && auth.currentUser?.uid === currentUser.uid;
     setLoadingData(true);
     try {
       const uid = currentUser.uid;
@@ -241,6 +245,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
         listOutreachLogs(uid, 5000),
         listConversations(uid),
       ]);
+      if (!stillCurrent()) return;
       setSettings(wsSettings);
       setLeadLists(lists);
       setSenderAccounts(accts);
@@ -256,17 +261,19 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
           uid,
           lists,
           onProgress: (leadsSoFar) => {
-            setLeads(leadsSoFar);
+            if (stillCurrent()) setLeads(leadsSoFar);
           },
         });
+        if (!stillCurrent()) return;
         setLeads(res.leads);
         if (res.quotaHit) {
           notify('Firestore daily read quota reached while syncing older lists; showing cached/loaded leads.', 'info');
         }
       } finally {
-        setLeadsSyncing(false);
+        if (stillCurrent()) setLeadsSyncing(false);
       }
     } catch (err) {
+      if (!stillCurrent()) return;
       setLoadingData(false);
       setLeadsSyncing(false);
       notify(err instanceof Error ? err.message : 'Failed to load workspace data', 'error');
@@ -283,7 +290,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   useEffect(() => {
-    if (!authReady || !user) return;
+    if (!authReady || !user || signInInProgress.current) return;
     void refreshWorkspace();
   }, [authReady, user, refreshWorkspace]);
 
@@ -449,6 +456,8 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
   }, [notify, syncCacheForList, user]);
 
   const handleSignIn = useCallback(async () => {
+    if (signInInProgress.current) return;
+    signInInProgress.current = true;
     try {
       const { user: signedInUser, gmailAccessToken } = await signInWorkspaceWithGoogle();
       notify(`Signed in as ${signedInUser.email}`, 'success');
@@ -476,13 +485,16 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
           });
         }
       }
-      await refreshWorkspace();
     } catch (err) {
       notify(err instanceof Error ? err.message : 'Google sign-in failed', 'error');
+    } finally {
+      if (auth.currentUser) await refreshWorkspace();
+      signInInProgress.current = false;
     }
   }, [notify, refreshWorkspace]);
 
   const handleSignOut = useCallback(async () => {
+    refreshVersion.current++;
     for (const timer of activeCampaignWorkersRef.current.values()) {
       clearTimeout(timer);
     }

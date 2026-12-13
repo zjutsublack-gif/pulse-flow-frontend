@@ -701,6 +701,36 @@ export async function fetchAllWorkspaceLeads(params: {
     onProgress?.(initialCombined, initialCombined.length, totalExpected);
   }
 
+  if (usesPostgres) {
+    const queuedLists = lists.filter((list) => uncachedListIds.has(list.id));
+    let next = 0;
+    async function loadLists() {
+      while (next < queuedLists.length) {
+        const list = queuedLists[next++];
+        const loaded: Lead[] = [];
+        let cursor: QueryDocumentSnapshot<DocumentData> | undefined;
+        for (;;) {
+          const page = await getDocs(query(
+            collection(db, 'leads'), where('ownerId', '==', uid), where('listId', '==', list.id),
+            ...(cursor ? [startAfter(cursor)] : []), limit(1000),
+          ));
+          for (const row of page.docs) loaded.push(row.data() as Lead);
+          if (page.docs.length < 1000) break;
+          cursor = page.docs.at(-1);
+        }
+        leadsByList.set(list.id, loaded);
+        const combined = combineOrdered();
+        onProgress?.(combined, combined.length, totalExpected);
+        void saveCachedList({
+          uid, listId: list.id, eligibleCount: list.eligibleCount,
+          updatedAtMs: getListUpdatedMs(list), leads: loaded,
+        });
+      }
+    }
+    await Promise.all(Array.from({ length: Math.min(3, queuedLists.length) }, loadLists));
+    return { leads: combineOrdered(), quotaHit: false };
+  }
+
   let quotaHit = false;
   const fetchedLists = new Map<string, Lead[]>();
   const fetchedChunkMaps = new Map<string, Record<string, string>>();
