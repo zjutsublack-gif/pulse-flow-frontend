@@ -1,3 +1,5 @@
+import { LegalPage } from './pages/LegalPage';
+import { LegalFooter } from './components/LegalFooter';
 import { useState } from 'react';
 import { ErrorBoundary } from './components/ErrorBoundary.tsx';
 import { WorkspaceProvider, useWorkspace } from './context/WorkspaceContext.tsx';
@@ -38,7 +40,7 @@ function WorkspaceApp() {
 
   if (!user) {
     return (
-      <div className="min-h-screen bg-[#F5F5F7] flex items-center justify-center p-6">
+      <div className="min-h-screen bg-[#F5F5F7] flex flex-col items-center justify-center p-6">
         <div className="max-w-md w-full bg-white rounded-[28px] border border-black/[0.06] shadow-xl p-8 text-center space-y-6">
           <div className="w-12 h-12 rounded-2xl bg-[#18181B] text-white flex items-center justify-center mx-auto">
             <svg viewBox="0 0 32 32" className="w-6 h-6" fill="none">
@@ -91,6 +93,7 @@ function WorkspaceApp() {
             <span>{signingIn ? 'Signing in...' : 'Sign in with Google'}</span>
           </button>
         </div>
+        <LegalFooter />
       </div>
     );
   }
@@ -148,6 +151,10 @@ function WorkspaceApp() {
 }
 
 export default function App() {
+  const path = window.location.pathname.replace(/\/$/, '');
+  if (path === '/privacy') return <LegalPage document="privacy" />;
+  if (path === '/terms') return <LegalPage document="terms" />;
+
   return (
     <ErrorBoundary>
       <WorkspaceProvider>

@@ -1,3 +1,4 @@
+import { LegalFooter } from './LegalFooter';
 import React, { useMemo, useState } from 'react';
 import {
   LayoutGrid,
@@ -311,6 +312,7 @@ export function AppShell({
         {/* Page Viewport */}
         <main className="flex-1 p-4 md:p-7 pb-20 md:pb-8 max-w-[1600px] w-full mx-auto">
           {children}
+          <LegalFooter />
         </main>
       </div>
 
