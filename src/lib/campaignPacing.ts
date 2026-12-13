@@ -7,3 +7,7 @@ export function campaignCycleHours(contacts: number, accounts: number, rate: num
   const interval = Math.max(hourlyIntervalMs(rate) / accounts, customDelay * 1000);
   return contacts * interval / 3_600_000;
 }
+
+export function automaticCampaignDelaySeconds(rate: number, accounts: number): number {
+  return Math.ceil(hourlyIntervalMs(rate) / Math.max(1, accounts)) / 1000;
+}

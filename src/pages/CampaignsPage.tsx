@@ -1,4 +1,4 @@
-import { campaignCycleHours, hourlyIntervalMs } from '../lib/campaignPacing';
+import { automaticCampaignDelaySeconds, campaignCycleHours, hourlyIntervalMs } from '../lib/campaignPacing';
 import { apiFetch } from '../lib/backend';
 import { useEffect, useMemo, useState } from 'react';
 import {
@@ -15,6 +15,9 @@ import {
   Activity,
   Clock3,
   Gauge,
+  Trash2,
+  ChevronLeft,
+  ChevronRight,
 } from 'lucide-react';
 import { useWorkspace } from '../context/WorkspaceContext.tsx';
 import { renderTemplateForLead } from '../utils/spintax.ts';
@@ -36,6 +39,7 @@ export function CampaignsPage({ onNavigate, onOpenCsvModal }: CampaignsPageProps
     launchLiveCampaign,
     toggleCampaignStatus,
     stopCampaign,
+    deleteLiveCampaign,
     sendDirectMessage,
     notify,
   } = useWorkspace();
@@ -59,9 +63,9 @@ export function CampaignsPage({ onNavigate, onOpenCsvModal }: CampaignsPageProps
     'Just bumping this up in case it got buried — happy to send over a quick mockup for {{businessName}}.'
   );
   const [emailsPerHour, setEmailsPerHour] = useState(25);
-  const [customDelay, setCustomDelay] = useState(0);
-  const [delayMinSec, setDelayMinSec] = useState(45);
-  const [delayMaxSec, setDelayMaxSec] = useState(140);
+  const [customDelay, setCustomDelay] = useState<number | null>(null);
+  const [schedulePage, setSchedulePage] = useState(1);
+  const [deletingCampaign, setDeletingCampaign] = useState<string | null>(null);
   const [launching, setLaunching] = useState(false);
 
   // Direct Send state
@@ -155,9 +159,30 @@ export function CampaignsPage({ onNavigate, onOpenCsvModal }: CampaignsPageProps
     [channelAccounts, effectiveAccountIds]
   );
 
-  const cycleHours = channel === 'GMAIL'
-    ? campaignCycleHours(audienceStats.eligible.length, effectiveAccountIds.length, emailsPerHour, customDelay)
-    : audienceStats.eligible.length * (delayMinSec + Math.max(delayMinSec, delayMaxSec)) / 7200;
+  const automaticDelay = automaticCampaignDelaySeconds(emailsPerHour, effectiveAccountIds.length);
+  const effectiveDelay = Math.max(automaticDelay, customDelay ?? 0);
+  const cycleHours = campaignCycleHours(audienceStats.eligible.length, effectiveAccountIds.length, emailsPerHour, effectiveDelay);
+  const pageSize = 10;
+  const pageCount = Math.max(1, Math.ceil(channelCampaigns.length / pageSize));
+  const currentPage = Math.min(schedulePage, pageCount);
+  const pageStart = (currentPage - 1) * pageSize;
+  const visibleCampaigns = channelCampaigns.slice(pageStart, pageStart + pageSize);
+
+  useEffect(() => {
+    setSchedulePage((page) => Math.min(page, pageCount));
+  }, [pageCount]);
+
+  const handleDelete = async (campaign: (typeof campaigns)[number]) => {
+    if (deletingCampaign || !window.confirm(`Delete "${campaign.name}" and cancel its remaining sends? Delivery history will be kept.`)) return;
+    setDeletingCampaign(campaign.id);
+    try {
+      await deleteLiveCampaign(campaign);
+    } catch (error) {
+      notify(error instanceof Error ? error.message : 'Could not delete campaign', 'error');
+    } finally {
+      setDeletingCampaign(null);
+    }
+  };
 
   const handleLaunch = async () => {
     if (effectiveAccountIds.length === 0) {
@@ -180,8 +205,8 @@ export function CampaignsPage({ onNavigate, onOpenCsvModal }: CampaignsPageProps
         bodyTemplate,
         followUpTemplate,
         emailsPerHour,
-        delayMinSec: channel === 'GMAIL' ? customDelay : delayMinSec,
-        delayMaxSec: channel === 'GMAIL' ? customDelay : delayMaxSec,
+        delayMinSec: customDelay ?? 0,
+        delayMaxSec: customDelay ?? 0,
         eligibleLeads: audienceStats.eligible,
         excludedCount: audienceStats.excludedCount,
       });
@@ -283,6 +308,7 @@ export function CampaignsPage({ onNavigate, onOpenCsvModal }: CampaignsPageProps
               setDirectAccountId('');
               setDirectLeadId('');
               setSelectedAccountIds([]);
+              setSchedulePage(1);
             }}
             className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold flex items-center gap-1.5 cursor-pointer ${
               channel === 'GMAIL' ? 'bg-[#5B5CE6] text-white' : 'text-zinc-600'
@@ -299,6 +325,7 @@ export function CampaignsPage({ onNavigate, onOpenCsvModal }: CampaignsPageProps
               setDirectLeadId('');
               setEditorMode((mode) => mode === 'SUBJECT' ? 'BODY' : mode);
               setSelectedAccountIds([]);
+              setSchedulePage(1);
             }}
             className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold flex items-center gap-1.5 cursor-pointer ${
               channel === 'WHATSAPP' ? 'bg-[#18181B] text-white' : 'text-zinc-600'
@@ -594,47 +621,29 @@ export function CampaignsPage({ onNavigate, onOpenCsvModal }: CampaignsPageProps
                       min={1}
                       max={600}
                       value={emailsPerHour}
-                      onChange={(e) => setEmailsPerHour(Number(e.target.value))}
+                      onChange={(e) => {
+                        setEmailsPerHour(Number(e.target.value));
+                        setCustomDelay(null);
+                      }}
                       className="w-full accent-[#5B5CE6]"
                     />
                   </div>
 
-                  {channel === 'GMAIL' ? (
-                    <div>
-                      <label htmlFor="campaign-custom-delay" className="block text-xs font-semibold text-zinc-600 mb-2">
-                        Custom delay between sends (seconds)
-                      </label>
-                      <input id="campaign-custom-delay" type="number" min={0} max={3600}
-                        value={customDelay}
-                        onChange={(e) => setCustomDelay(Math.min(3600, Math.max(0, Number(e.target.value) || 0)))}
-                        className="w-full h-10 px-3 rounded-xl border border-black/10 text-xs tabular-nums"
-                      />
-                      <p className="mt-1 text-xs text-zinc-500">0 uses automatic pacing.</p>
-                    </div>
-                  ) : (
                   <div>
-                    <label className="block text-xs font-semibold text-zinc-600 mb-2">
-                      Randomized Delay Window (seconds)
+                    <label htmlFor="campaign-custom-delay" className="mb-2 block text-xs font-semibold text-zinc-600">
+                      Custom delay between sends (seconds)
                     </label>
-                    <div className="flex items-center gap-2">
-                      <input
-                        type="number"
-                        min={5}
-                        value={delayMinSec}
-                        onChange={(e) => setDelayMinSec(Math.max(5, Number(e.target.value) || 15))}
-                        className="w-full h-10 px-3 rounded-xl border border-black/10 text-xs tabular-nums"
-                      />
-                      <span className="text-xs text-zinc-400">to</span>
-                      <input
-                        type="number"
-                        min={delayMinSec}
-                        value={delayMaxSec}
-                        onChange={(e) => setDelayMaxSec(Math.max(delayMinSec, Number(e.target.value) || 60))}
-                        className="w-full h-10 px-3 rounded-xl border border-black/10 text-xs tabular-nums"
-                      />
-                    </div>
+                    <input id="campaign-custom-delay" type="number" min={0} max={3600} step="any"
+                      value={customDelay ?? automaticDelay}
+                      onChange={(e) => setCustomDelay(e.target.value === '' ? null : Math.min(3600, Math.max(0, Number(e.target.value) || 0)))}
+                      className="h-10 w-full rounded-xl border border-black/10 px-3 text-xs tabular-nums"
+                    />
+                    <p className="mt-1 text-xs text-zinc-500">
+                      {customDelay !== null && customDelay < automaticDelay
+                        ? `The hourly limit keeps the delay at ${automaticDelay}s or longer.`
+                        : 'Moving the slider updates the delay. Enter a longer delay to slow the campaign.'}
+                    </p>
                   </div>
-                  )}
                 </div>
 
               </section>
@@ -665,7 +674,7 @@ export function CampaignsPage({ onNavigate, onOpenCsvModal }: CampaignsPageProps
                   <strong className="text-[#18181B]">{effectiveAccountIds.length}</strong> active{' '}
                   {channel === 'GMAIL' ? 'Gmail' : 'WhatsApp'} accounts for{' '}
                   <strong className="text-[#18181B]">{audienceStats.eligible.length}</strong> eligible contacts.{' '}
-                  {channel === 'GMAIL' && `Each account waits at least ${hourlyIntervalMs(emailsPerHour) / 1000}s between emails. Actual volume depends on account caps and provider limits. `}
+                  {`Each account waits at least ${hourlyIntervalMs(emailsPerHour) / 1000}s between sends. `}
                   <strong className="text-orange-600">{audienceStats.excludedCount}</strong> previously contacted or DNC leads were automatically excluded.
                 </div>
               </section>
@@ -703,7 +712,7 @@ export function CampaignsPage({ onNavigate, onOpenCsvModal }: CampaignsPageProps
               </button>
             </div>
           ) : (
-            channelCampaigns.map((camp) => {
+            visibleCampaigns.map((camp) => {
               const pct =
                 camp.totalEligible > 0
                   ? Math.min(100, Math.round((camp.sentCount / camp.totalEligible) * 100))
@@ -737,8 +746,9 @@ export function CampaignsPage({ onNavigate, onOpenCsvModal }: CampaignsPageProps
                       </p>
                     </div>
 
+                    <div className="flex flex-wrap items-center gap-2">
                     {camp.status !== 'STOPPED' && camp.status !== 'COMPLETED' && (
-                      <div className="flex items-center gap-2">
+                      <>
                         <button
                           onClick={() => void toggleCampaignStatus(camp)}
                           className="px-3.5 py-1.5 rounded-xl border border-black/10 text-xs font-semibold hover:bg-zinc-50 cursor-pointer flex items-center gap-1.5"
@@ -759,8 +769,14 @@ export function CampaignsPage({ onNavigate, onOpenCsvModal }: CampaignsPageProps
                         >
                           <Square className="w-3.5 h-3.5" /> Stop
                         </button>
-                      </div>
+                      </>
                     )}
+                      <button type="button" onClick={() => void handleDelete(camp)} disabled={deletingCampaign !== null}
+                        aria-label={`Delete ${camp.name}`}
+                        className="flex items-center gap-1.5 rounded-xl border border-red-200 px-3.5 py-1.5 text-xs font-semibold text-red-600 hover:bg-red-50 disabled:opacity-50">
+                        <Trash2 className="h-3.5 w-3.5" /> {deletingCampaign === camp.id ? 'Deleting…' : 'Delete'}
+                      </button>
+                    </div>
                   </div>
 
                   {camp.execution === 'BACKEND' && (
@@ -786,6 +802,24 @@ export function CampaignsPage({ onNavigate, onOpenCsvModal }: CampaignsPageProps
                 </div>
               );
             })
+          )}
+          {channelCampaigns.length > 0 && (
+            <nav aria-label="Live schedules pagination" className="flex flex-wrap items-center justify-between gap-3 rounded-[22px] border border-black/[0.06] bg-white px-5 py-3 text-xs">
+              <p className="text-zinc-600" aria-live="polite">
+                {pageStart + 1}–{pageStart + visibleCampaigns.length} of {channelCampaigns.length} campaigns
+              </p>
+              <div className="flex items-center gap-2">
+                <button type="button" onClick={() => setSchedulePage(currentPage - 1)} disabled={currentPage <= 1}
+                  className="flex items-center gap-1 rounded-lg border border-black/10 px-2.5 py-1.5 hover:bg-zinc-50 disabled:opacity-40">
+                  <ChevronLeft className="h-3.5 w-3.5" /> Previous
+                </button>
+                <span className="tabular-nums text-zinc-600">Page {currentPage} of {pageCount}</span>
+                <button type="button" onClick={() => setSchedulePage(currentPage + 1)} disabled={currentPage >= pageCount}
+                  className="flex items-center gap-1 rounded-lg border border-black/10 px-2.5 py-1.5 hover:bg-zinc-50 disabled:opacity-40">
+                  Next <ChevronRight className="h-3.5 w-3.5" />
+                </button>
+              </div>
+            </nav>
           )}
         </div>
       )}

@@ -1,3 +1,4 @@
+import { hourlyIntervalMs } from '../lib/campaignPacing';
 import { usesPostgres } from "../lib/workspaceStorage";
 import { apiFetch, backendUrl } from '../lib/backend';
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
@@ -123,6 +124,7 @@ interface WorkspaceContextValue {
   }) => Promise<Campaign>;
   toggleCampaignStatus: (campaign: Campaign) => Promise<void>;
   stopCampaign: (campaign: Campaign) => Promise<void>;
+  deleteLiveCampaign: (campaign: Campaign) => Promise<void>;
   savePipeline: (pipeline: Omit<Pipeline, 'id' | 'ownerId' | 'createdAt' | 'updatedAt'>, existingId?: string) => Promise<Pipeline>;
   removePipeline: (pipelineId: string) => Promise<void>;
   syncGmailInboxForAccount: (account: SenderAccount) => Promise<number>;
@@ -169,6 +171,8 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
   conversationsRef.current = conversations;
 
   const rotationIndexRef = useRef<Record<ChannelType, number>>({ WHATSAPP: 0, GMAIL: 0 });
+  const whatsappAccountReadyAt = useRef(new Map<string, number>());
+  const deletedCampaignIds = useRef(new Set<string>());
   const busyCampaignAccountsRef = useRef(new Set<string>());
   const campaignRunsRef = useRef(new Map<string, {
     paused: boolean;
@@ -244,7 +248,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
       setSettings(wsSettings);
       setLeadLists(lists);
       setSenderAccounts(accts);
-      setCampaigns(camps);
+      setCampaigns(camps.filter((campaign) => !deletedCampaignIds.current.has(campaign.id)));
       setPipelines(pipes);
       setOutreachLogs(logs);
       setConversations(convs);
@@ -675,6 +679,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
             sessionId: account.sessionId,
             toPhoneE164: recipientIdentifier,
             text: body,
+            campaignId: usesPostgres ? campaignId || undefined : undefined,
           }),
         });
         const data = await res.json();
@@ -843,6 +848,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
       notify(`Campaign "${created.name}" launched live`, 'success');
 
       const queue = [...input.eligibleLeads];
+      const interval = hourlyIntervalMs(input.emailsPerHour);
       let sentSoFar = 0;
       const run = {
         paused: false,
@@ -887,9 +893,15 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
           return;
         }
 
-        const ready = pool.filter((a) => !busyCampaignAccountsRef.current.has(a.id));
+        const now = Date.now();
+        const availableAt = (a: SenderAccount) => Math.max(
+          whatsappAccountReadyAt.current.get(a.id) || 0,
+          (Date.parse(a.lastSentAt) || 0) + interval,
+        );
+        const idle = pool.filter((a) => !busyCampaignAccountsRef.current.has(a.id));
+        const ready = idle.filter((a) => availableAt(a) <= now);
         if (!ready.length) {
-          run.schedule(250);
+          run.schedule(idle.length ? Math.max(10, Math.min(...idle.map(availableAt)) - now) : 250);
           return;
         }
 
@@ -901,6 +913,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
           : ready[rotationIndexRef.current[input.channel]++ % ready.length]);
         run.processing = true;
         busyCampaignAccountsRef.current.add(account.id);
+        whatsappAccountReadyAt.current.set(account.id, now + interval);
         queue.shift();
         try {
           const result = await sendDirectMessage({
@@ -931,10 +944,8 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
           busyCampaignAccountsRef.current.delete(account.id);
         }
 
-        const min = Math.max(2, input.delayMinSec);
-        const max = Math.max(min, input.delayMaxSec);
-        const customDelay = (min + Math.random() * (max - min)) * 1000;
-        run.schedule(queue.length ? customDelay : 0);
+        const delay = Math.max(Math.ceil(interval / pool.length), input.delayMinSec * 1000);
+        run.schedule(queue.length ? Math.max(0, now + delay - Date.now()) : 0);
       };
 
       campaignRunsRef.current.set(created.id, run);
@@ -966,7 +977,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
       running = true;
       try {
         const records = await listCampaigns(user.uid);
-        const backend = records.filter((row) => row.execution === 'BACKEND');
+        const backend = records.filter((row) => row.execution === 'BACKEND' && !deletedCampaignIds.current.has(row.id));
         if (!disposed && backend.length) {
           setCampaigns((prev) => {
             const received = new Set(backend.map((row) => row.id));
@@ -1014,6 +1025,34 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
     await updateCampaign(campaign.id, { status: 'STOPPED' });
     setCampaigns((prev) => prev.map((c) => c.id === campaign.id ? { ...c, status: 'STOPPED' } : c));
   }, [setBackendCampaignStatus]);
+
+  const deleteLiveCampaign = useCallback(async (campaign: Campaign) => {
+    const run = campaignRunsRef.current.get(campaign.id);
+    if (run?.processing) throw new Error('A message is being sent. Pause and try again after it finishes.');
+    const wasPaused = run?.paused;
+    if (run) run.paused = true;
+    clearTimeout(activeCampaignWorkersRef.current.get(campaign.id));
+    activeCampaignWorkersRef.current.delete(campaign.id);
+    try {
+      const response = await apiFetch(`/api/campaigns/${encodeURIComponent(campaign.id)}/delete`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}',
+      });
+      if (!response.ok) {
+        const result = await response.json().catch(() => ({}));
+        throw new Error(result.error || 'Could not delete the campaign');
+      }
+      campaignRunsRef.current.delete(campaign.id);
+      deletedCampaignIds.current.add(campaign.id);
+      setCampaigns((prev) => prev.filter((item) => item.id !== campaign.id));
+      notify('Campaign deleted', 'success');
+    } catch (error) {
+      if (run && !wasPaused) {
+        run.paused = false;
+        run.schedule(0);
+      }
+      throw error;
+    }
+  }, [notify]);
 
   const savePipeline = useCallback(
     async (
@@ -1213,6 +1252,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
     launchLiveCampaign,
     toggleCampaignStatus,
     stopCampaign,
+    deleteLiveCampaign,
     savePipeline,
     removePipeline,
     syncGmailInboxForAccount,
