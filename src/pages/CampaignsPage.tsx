@@ -1,6 +1,6 @@
 import { campaignCycleHours, hourlyIntervalMs } from '../lib/campaignPacing';
 import { apiFetch } from '../lib/backend';
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   Mail,
   MessageSquare,
@@ -74,12 +74,27 @@ export function CampaignsPage({ onNavigate, onOpenCsvModal }: CampaignsPageProps
     [channel, senderAccounts]
   );
 
+  const [backgroundIds, setBackgroundIds] = useState<string[]>([]);
+  useEffect(() => {
+    if (channel !== 'GMAIL') return;
+    let active = true;
+    void apiFetch('/api/gmail/background/accounts')
+      .then((res) => res.ok ? res.json() : null)
+      .then((result) => { if (active && result) setBackgroundIds(result.accountIds); })
+      .catch(() => undefined);
+    return () => { active = false; };
+  }, [channel]);
+
+  const rotationAccounts = useMemo(() => channel === 'GMAIL'
+    ? channelAccounts.filter((account) => backgroundIds.includes(account.id))
+    : channelAccounts, [channel, channelAccounts, backgroundIds]);
+
   const effectiveAccountIds = useMemo(() => {
     if (selectedAccountIds.length > 0) {
-      return selectedAccountIds.filter((id) => channelAccounts.some((a) => a.id === id));
+      return selectedAccountIds.filter((id) => rotationAccounts.some((a) => a.id === id));
     }
-    return channelAccounts.map((a) => a.id);
-  }, [channelAccounts, selectedAccountIds]);
+    return rotationAccounts.map((a) => a.id);
+  }, [rotationAccounts, selectedAccountIds]);
 
   const availableTags = useMemo(() => {
     const set = new Set<string>(['ALL', 'No Website', 'Top Rated (4.8+)', 'Open', 'Multi-Channel Ready']);
@@ -137,7 +152,7 @@ export function CampaignsPage({ onNavigate, onOpenCsvModal }: CampaignsPageProps
 
   const handleLaunch = async () => {
     if (effectiveAccountIds.length === 0) {
-      notify(`Connect at least one ${channel} account in Accounts first.`, 'error');
+      notify(channel === 'GMAIL' ? 'Enable background sending for a Gmail account in Accounts.' : 'Connect a WhatsApp account in Accounts.', 'error');
       return;
     }
     if (audienceStats.eligible.length === 0) {
@@ -322,13 +337,13 @@ export function CampaignsPage({ onNavigate, onOpenCsvModal }: CampaignsPageProps
                 </button>
               </div>
 
-              {channelAccounts.length === 0 ? (
+              {rotationAccounts.length === 0 ? (
                 <div className="p-4 rounded-2xl bg-[#F8F9FB] text-xs text-zinc-500">
                   No active {channel} accounts found. Connect accounts in the Accounts page first.
                 </div>
               ) : (
                 <div className="space-y-2 max-h-48 overflow-y-auto pr-1">
-                  {channelAccounts.map((acc) => {
+                  {rotationAccounts.map((acc) => {
                     const checked = effectiveAccountIds.includes(acc.id);
                     return (
                       <button
@@ -605,6 +620,9 @@ export function CampaignsPage({ onNavigate, onOpenCsvModal }: CampaignsPageProps
               </div>
             </div>
 
+            {channel === 'GMAIL' && (
+              <p className="text-xs text-zinc-600">Gmail campaigns run on the server after launch. Enable background sending for each selected account in Accounts.</p>
+            )}
             <div className="p-4 rounded-2xl bg-[#F8F9FB] text-xs text-zinc-600">
               <strong>NOTE:</strong> Rotating across{' '}
               <strong className="text-[#18181B]">{effectiveAccountIds.length}</strong> active{' '}
@@ -696,6 +714,12 @@ export function CampaignsPage({ onNavigate, onOpenCsvModal }: CampaignsPageProps
                     )}
                   </div>
 
+                  {camp.execution === 'BACKEND' && (
+                    <div className="text-xs text-zinc-600">
+                      Server queue · {camp.skippedCount || 0} skipped · {camp.failedCount || 0} unconfirmed
+                      {camp.workerNotice && <p className="mt-1 text-amber-700">{camp.workerNotice}</p>}
+                    </div>
+                  )}
                   <div>
                     <div className="flex justify-between text-xs mb-1.5 tabular-nums">
                       <span className="text-zinc-500">Delivery Progress</span>

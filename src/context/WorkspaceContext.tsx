@@ -1,4 +1,3 @@
-import { hourlyIntervalMs } from '../lib/campaignPacing';
 import { usesPostgres } from "../lib/workspaceStorage";
 import { apiFetch, backendUrl } from '../lib/backend';
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
@@ -173,7 +172,6 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
   conversationsRef.current = conversations;
 
   const rotationIndexRef = useRef<Record<ChannelType, number>>({ WHATSAPP: 0, GMAIL: 0 });
-  const gmailNextAllowedRef = useRef(new Map<string, number>());
   const busyCampaignAccountsRef = useRef(new Set<string>());
   const campaignRunsRef = useRef(new Map<string, {
     paused: boolean;
@@ -874,6 +872,27 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
   const launchLiveCampaign: WorkspaceContextValue['launchLiveCampaign'] = useCallback(
     async (input) => {
       if (!user) throw new Error('Sign in required');
+      if (input.channel === 'GMAIL') {
+        const response = await apiFetch('/api/gmail/campaigns', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            ...input,
+            eligibleLeads: undefined,
+            jobs: input.eligibleLeads.map((lead) => ({
+              leadId: lead.id,
+              subject: renderTemplateForLead(input.subjectTemplate, lead),
+              body: renderTemplateForLead(input.bodyTemplate, lead),
+            })),
+          }),
+        });
+        const result = await response.json();
+        if (!response.ok) throw new Error(result.error || 'Gmail campaign could not be queued');
+        const campaign = result as Campaign;
+        setCampaigns((prev) => [campaign, ...prev]);
+        notify(`Campaign "${campaign.name}" is queued on the server`, 'success');
+        return campaign;
+      }
       const created = await createCampaign(user.uid, {
         name: input.name,
         channel: input.channel,
@@ -899,8 +918,6 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
 
       const queue = [...input.eligibleLeads];
       let sentSoFar = 0;
-      const isGmail = input.channel === 'GMAIL';
-      const interval = hourlyIntervalMs(input.emailsPerHour);
       const run = {
         paused: false,
         processing: false,
@@ -935,7 +952,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
         const pool = senderAccountsRef.current.filter((a) =>
           a.channel === input.channel && a.isActive && sentOnCurrentDay(a) < a.dailyLimit &&
           (!input.selectedAccountIds.length || input.selectedAccountIds.includes(a.id)) &&
-          (isGmail ? Boolean(getGmailTokenForEmail(a.identifier)) : a.status === 'CONNECTED')
+          a.status === 'CONNECTED'
         );
         if (!pool.length) {
           run.paused = true;
@@ -944,27 +961,20 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
           return;
         }
 
-        const now = Date.now();
-        const availableAt = (account: SenderAccount) => isGmail
-          ? Math.max(gmailNextAllowedRef.current.get(account.id) || 0, (Date.parse(account.lastSentAt) || 0) + interval)
-          : 0;
-        const idle = pool.filter((a) => !busyCampaignAccountsRef.current.has(a.id));
-        const ready = idle.filter((a) => availableAt(a) <= now);
+        const ready = pool.filter((a) => !busyCampaignAccountsRef.current.has(a.id));
         if (!ready.length) {
-          const wait = idle.length ? Math.max(10, Math.min(...idle.map(availableAt)) - now) : 250;
-          run.schedule(wait);
+          run.schedule(250);
           return;
         }
 
         const lead = leadsRef.current.find((item) => item.id === queue[0].id) || queue[0];
-        const stickyId = isGmail ? lead.stickyGmailAccountId : lead.stickyWhatsappAccountId;
+        const stickyId = lead.stickyWhatsappAccountId;
         const sticky = settings?.stickySenderEnabled ? ready.find((a) => a.id === stickyId) : undefined;
         const account = sticky || (settings?.rotationStrategy === 'LEAST_USED'
           ? [...ready].sort((a, b) => sentOnCurrentDay(a) - sentOnCurrentDay(b))[0]
           : ready[rotationIndexRef.current[input.channel]++ % ready.length]);
         run.processing = true;
         busyCampaignAccountsRef.current.add(account.id);
-        if (isGmail) gmailNextAllowedRef.current.set(account.id, now + interval);
         queue.shift();
         try {
           const result = await sendDirectMessage({
@@ -995,10 +1005,10 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
           busyCampaignAccountsRef.current.delete(account.id);
         }
 
-        const min = Math.max(isGmail ? 0 : 2, input.delayMinSec);
+        const min = Math.max(2, input.delayMinSec);
         const max = Math.max(min, input.delayMaxSec);
         const customDelay = (min + Math.random() * (max - min)) * 1000;
-        run.schedule(queue.length ? Math.max(customDelay, isGmail ? Math.ceil(interval / pool.length) : 0) : 0);
+        run.schedule(queue.length ? customDelay : 0);
       };
 
       campaignRunsRef.current.set(created.id, run);
@@ -1008,7 +1018,49 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
     [notify, sendDirectMessage, settings?.rotationStrategy, settings?.stickySenderEnabled, user]
   );
 
+  const setBackendCampaignStatus = useCallback(async (campaign: Campaign, status: Campaign['status']) => {
+    try {
+      const response = await apiFetch(`/api/gmail/campaigns/${encodeURIComponent(campaign.id)}/status`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ status }),
+      });
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.error || 'Campaign status could not be saved');
+      setCampaigns((prev) => prev.map((row) => row.id === campaign.id ? result as Campaign : row));
+    } catch (error) {
+      notify(error instanceof Error ? error.message : 'Campaign status could not be saved', 'error');
+    }
+  }, [notify]);
+
+  useEffect(() => {
+    if (!user) return;
+    let disposed = false;
+    let running = false;
+    const poll = async () => {
+      if (running || document.visibilityState !== 'visible') return;
+      running = true;
+      try {
+        const records = await listCampaigns(user.uid);
+        const backend = records.filter((row) => row.execution === 'BACKEND');
+        if (!disposed && backend.length) {
+          setCampaigns((prev) => {
+            const received = new Set(backend.map((row) => row.id));
+            return [...backend, ...prev.filter((row) => !received.has(row.id))];
+          });
+        }
+      } catch {
+        // Keep the most recently loaded progress until the API is available again.
+      } finally {
+        running = false;
+      }
+    };
+    const timer = setInterval(() => void poll(), 5000);
+    return () => { disposed = true; clearInterval(timer); };
+  }, [user]);
+
   const toggleCampaignStatus = useCallback(async (campaign: Campaign) => {
+    if (campaign.execution === 'BACKEND') {
+      return setBackendCampaignStatus(campaign, campaign.status === 'LIVE' ? 'PAUSED' : 'LIVE');
+    }
     const run = campaignRunsRef.current.get(campaign.id);
     if (!run) {
       notify('This campaign has no active queue in this browser tab.', 'error');
@@ -1026,15 +1078,16 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
     } finally {
       if (!run.paused) run.schedule(0);
     }
-  }, [notify]);
+  }, [notify, setBackendCampaignStatus]);
 
   const stopCampaign = useCallback(async (campaign: Campaign) => {
+    if (campaign.execution === 'BACKEND') return setBackendCampaignStatus(campaign, 'STOPPED');
     clearTimeout(activeCampaignWorkersRef.current.get(campaign.id));
     activeCampaignWorkersRef.current.delete(campaign.id);
     campaignRunsRef.current.delete(campaign.id);
     await updateCampaign(campaign.id, { status: 'STOPPED' });
     setCampaigns((prev) => prev.map((c) => c.id === campaign.id ? { ...c, status: 'STOPPED' } : c));
-  }, []);
+  }, [setBackendCampaignStatus]);
 
   const savePipeline = useCallback(
     async (

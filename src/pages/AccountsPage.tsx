@@ -1,3 +1,4 @@
+import { apiFetch } from '../lib/backend';
 import { useEffect, useState } from 'react';
 import {
   Mail,
@@ -31,13 +32,51 @@ export function AccountsPage() {
     notify,
   } = useWorkspace();
 
-  const [channelTab, setChannelTab] = useState<ChannelType>('WHATSAPP');
+  const [channelTab, setChannelTab] = useState<ChannelType>(() => new URLSearchParams(window.location.search).get('view') === 'gmail-accounts' ? 'GMAIL' : 'WHATSAPP');
   const [qrModalSessionId, setQrModalSessionId] = useState<string | null>(null);
   const [connectingGmail, setConnectingGmail] = useState(false);
   const [confirmDeleteAccount, setConfirmDeleteAccount] = useState<SenderAccount | null>(null);
 
   const waAccounts = senderAccounts.filter((a) => a.channel === 'WHATSAPP');
   const gmailAccounts = senderAccounts.filter((a) => a.channel === 'GMAIL');
+
+  const [backgroundIds, setBackgroundIds] = useState<string[]>([]);
+  const [backgroundBusy, setBackgroundBusy] = useState<string | null>(null);
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const outcome = params.get('gmailBackground');
+    if (!outcome) return;
+    notify(outcome === 'connected' ? 'Gmail background sending enabled' : 'Google authorization failed. Select the matching Gmail account and try again.',
+      outcome === 'connected' ? 'success' : 'error');
+    window.history.replaceState(null, '', window.location.pathname);
+  }, [notify]);
+
+  useEffect(() => {
+    if (channelTab !== 'GMAIL') return;
+    let disposed = false;
+    void apiFetch('/api/gmail/background/accounts')
+      .then((response) => response.ok ? response.json() : null)
+      .then((result) => { if (result && !disposed) setBackgroundIds(result.accountIds); })
+      .catch(() => undefined);
+    return () => { disposed = true; };
+  }, [channelTab]);
+
+  const configureBackground = async (account: SenderAccount, disconnect: boolean) => {
+    setBackgroundBusy(account.id);
+    try {
+      const response = await apiFetch(`/api/gmail/background/${disconnect ? 'disconnect' : 'authorize'}`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ accountId: account.id }),
+      });
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.error || 'Gmail authorization could not be updated');
+      if (disconnect) setBackgroundIds((previous) => previous.filter((id) => id !== account.id));
+      else window.location.assign(result.url);
+    } catch (error) {
+      notify(error instanceof Error ? error.message : 'Gmail authorization could not be updated', 'error');
+    } finally {
+      setBackgroundBusy(null);
+    }
+  };
 
   const activeQrSession = qrModalSessionId ? waSessions[qrModalSessionId] : null;
 
@@ -254,7 +293,7 @@ export function AccountsPage() {
                 No Gmail accounts connected
               </h3>
               <p className="mt-1 text-xs text-zinc-500 max-w-md mx-auto">
-                Connect 10–15+ Gmail accounts using Google Sign-In. Accounts are persisted in Firestore across refreshes and rotated cleanly during outreach.
+                Connect a Gmail account, then enable background sending if you want to use it in a campaign.
               </p>
               <button
                 onClick={() => void handleConnectGmail()}
@@ -320,6 +359,15 @@ export function AccountsPage() {
                           Authorize Browser Token
                         </button>
                       )}
+                    </div>
+
+                    <div className="flex items-center justify-between gap-3 text-xs">
+                      <span className="text-zinc-500">Background sending</span>
+                      <button type="button" disabled={backgroundBusy === acc.id}
+                        onClick={() => void configureBackground(acc, backgroundIds.includes(acc.id))}
+                        className="font-semibold text-[#5B5CE6] hover:underline disabled:opacity-50">
+                        {backgroundIds.includes(acc.id) ? 'Disconnect background sending' : 'Enable background sending'}
+                      </button>
                     </div>
 
                     <div>

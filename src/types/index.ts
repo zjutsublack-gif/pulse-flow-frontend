@@ -93,6 +93,10 @@ export interface SenderAccount {
 }
 
 export interface Campaign {
+  execution?: 'BACKEND';
+  failedCount?: number;
+  skippedCount?: number;
+  workerNotice?: string;
   id: string;
   ownerId: string;
   name: string;

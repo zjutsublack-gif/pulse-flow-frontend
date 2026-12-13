@@ -25,7 +25,7 @@ function LoadingView() {
 
 function WorkspaceApp() {
   const { user, authReady, handleSignIn } = useWorkspace();
-  const [activePage, setActivePage] = useState<NavPage>('dashboard');
+  const [activePage, setActivePage] = useState<NavPage>(() => new URLSearchParams(window.location.search).get('view') === 'gmail-accounts' ? 'accounts' : 'dashboard');
   const [csvModalOpen, setCsvModalOpen] = useState(false);
   const [csvModalMinimized, setCsvModalMinimized] = useState(false);
   const [globalSearch, setGlobalSearch] = useState('');
