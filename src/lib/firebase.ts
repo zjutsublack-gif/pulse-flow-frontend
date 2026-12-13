@@ -19,40 +19,6 @@ export const app = getApps().length > 0 ? getApp() : initializeApp(firebaseConfi
 export const db = getFirestore(app);
 export const auth = getAuth(app);
 
-// Secondary isolated auth instance solely for adding extra Gmail sender accounts
-// without signing out the workspace owner in `auth`.
-const gmailConnectorApp =
-  getApps().find((a) => a.name === 'gmail-connector') ||
-  initializeApp(firebaseConfig, 'gmail-connector');
-const gmailConnectorAuth = getAuth(gmailConnectorApp);
-
-export const GMAIL_SCOPES = [
-  'https://www.googleapis.com/auth/gmail.readonly',
-  'https://www.googleapis.com/auth/gmail.send',
-  'https://www.googleapis.com/auth/gmail.modify',
-];
-
-// In-memory access token store (never stored in localStorage, sessionStorage, or Firestore)
-const gmailAccessTokens = new Map<string, string>();
-
-export function getGmailTokenForEmail(email: string): string | null {
-  return gmailAccessTokens.get(email.toLowerCase()) ?? null;
-}
-
-export function setGmailTokenForEmail(email: string, token: string): void {
-  if (email && token) {
-    gmailAccessTokens.set(email.toLowerCase(), token);
-  }
-}
-
-export function clearAllGmailTokens(): void {
-  gmailAccessTokens.clear();
-}
-
-export function getConnectedTokenCount(): number {
-  return gmailAccessTokens.size;
-}
-
 export const FIRESTORE_UPGRADE_URL = `https://console.firebase.google.com/project/${firebaseConfig.projectId}/firestore/databases/${firestoreDatabaseId}/data?openUpgradeDialog=true`;
 
 export function isFirestoreQuotaError(error: unknown): boolean {
@@ -140,61 +106,11 @@ export function handleFirestoreError(
   throw new Error(JSON.stringify(errInfo));
 }
 
-export async function signInWorkspaceWithGoogle(): Promise<{
-  user: User;
-  gmailAccessToken: string | null;
-}> {
-  const provider = new GoogleAuthProvider();
-  for (const scope of GMAIL_SCOPES) {
-    provider.addScope(scope);
-  }
-  const result = await signInWithPopup(auth, provider);
-  const credential = GoogleAuthProvider.credentialFromResult(result);
-  const token = credential?.accessToken ?? null;
-  if (token && result.user.email) {
-    setGmailTokenForEmail(result.user.email, token);
-  }
-  return { user: result.user, gmailAccessToken: token };
-}
-
-export async function connectAdditionalGmailAccount(loginHint?: string): Promise<{
-  email: string;
-  displayName: string;
-  photoUrl: string;
-  accessToken: string;
-}> {
-  const provider = new GoogleAuthProvider();
-  for (const scope of GMAIL_SCOPES) {
-    provider.addScope(scope);
-  }
-  const params: Record<string, string> = {
-    prompt: loginHint ? 'consent' : 'select_account',
-  };
-  if (loginHint) {
-    params.login_hint = loginHint;
-  }
-  provider.setCustomParameters(params);
-
-  const result = await signInWithPopup(gmailConnectorAuth, provider);
-  const credential = GoogleAuthProvider.credentialFromResult(result);
-  const accessToken = credential?.accessToken;
-  const email = result.user.email;
-  if (!accessToken || !email) {
-    throw new Error('Could not obtain Gmail OAuth token from Google sign-in.');
-  }
-
-  setGmailTokenForEmail(email, accessToken);
-  const displayName = result.user.displayName || email.split('@')[0] || email;
-  const photoUrl = result.user.photoURL || '';
-
-  // Sign out of secondary connector auth immediately so primary session stays untouched
-  await gmailConnectorAuth.signOut().catch(() => undefined);
-
-  return { email, displayName, photoUrl, accessToken };
+export async function signInWorkspaceWithGoogle(): Promise<User> {
+  return (await signInWithPopup(auth, new GoogleAuthProvider())).user;
 }
 
 export async function signOutWorkspace(): Promise<void> {
-  clearAllGmailTokens();
   await auth.signOut();
 }
 

@@ -7,7 +7,6 @@ import {
   listConversationMessages,
   upsertConversation,
 } from '../lib/firestore.ts';
-import { getGmailTokenForEmail } from '../lib/firebase.ts';
 import type { ChannelType, Conversation, ConversationMessage, PipelineState } from '../types/index.ts';
 
 export function InboxPage() {
@@ -139,19 +138,12 @@ export function InboxPage() {
         if (!res.ok) throw new Error(data.error || 'WhatsApp reply failed');
         extId = data.messageId || '';
       } else {
-        const token = getGmailTokenForEmail(senderAcc.identifier);
-        if (!token) {
-          throw new Error(`Authorize ${senderAcc.identifier} in Accounts to send Gmail replies.`);
-        }
         const lastSubject = messages.find((m) => m.subject)?.subject || `Re: ${activeConv.leadName}`;
         const res = await apiFetch('/api/gmail/send', {
           method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            Authorization: `Bearer ${token}`,
-          },
+          headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
-            fromEmail: senderAcc.identifier,
+            accountId: senderAcc.id,
             toEmail: activeConv.recipientIdentifier,
             subject: lastSubject.startsWith('Re:') ? lastSubject : `Re: ${lastSubject}`,
             body: replyText.trim(),

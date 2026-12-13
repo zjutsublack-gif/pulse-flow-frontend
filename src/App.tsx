@@ -1,6 +1,6 @@
 import { LegalPage } from './pages/LegalPage';
 import { LegalFooter } from './components/LegalFooter';
-import { lazy, Suspense, useState } from 'react';
+import { lazy, Suspense, useEffect, useState } from 'react';
 import { ErrorBoundary } from './components/ErrorBoundary.tsx';
 import { WorkspaceProvider, useWorkspace } from './context/WorkspaceContext.tsx';
 import { AppShell } from './components/AppShell.tsx';
@@ -161,9 +161,27 @@ function WorkspaceApp() {
   );
 }
 
+function GmailConnectionResult() {
+  const connected = new URLSearchParams(window.location.search).get('gmailBackground') === 'connected';
+  useEffect(() => {
+    if (window.opener) {
+      window.opener.postMessage({ type: 'PULSEFLOW_GMAIL_CONNECTION', ok: connected }, window.location.origin);
+      if (connected) window.close();
+    }
+  }, [connected]);
+  return (
+    <main className="mx-auto max-w-lg p-8 text-zinc-900">
+      <h1 className="text-xl font-semibold">{connected ? 'Gmail connected' : 'Gmail connection incomplete'}</h1>
+      <p className="mt-3 text-sm">{connected ? 'You can close this window and return to Pulse Flow.' : 'Close this window and try again with the matching Google account.'}</p>
+      <a className="mt-4 inline-block text-sm underline" href="/?view=gmail-accounts">Return to Gmail Accounts</a>
+    </main>
+  );
+}
+
 export default function App() {
   const path = window.location.pathname.replace(/\/$/, '');
   if (path === "/workspace-migration") return <Suspense fallback={<LoadingView />}><WorkspaceMigrationPage /></Suspense>;
+  if (path === '/gmail-connect-result') return <GmailConnectionResult />;
   if (path === '/privacy') return <LegalPage document="privacy" />;
   if (path === '/terms') return <LegalPage document="terms" />;
 

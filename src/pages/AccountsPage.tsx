@@ -13,7 +13,6 @@ import {
   AlertTriangle,
 } from 'lucide-react';
 import { useWorkspace } from '../context/WorkspaceContext.tsx';
-import { getGmailTokenForEmail } from '../lib/firebase.ts';
 import type { ChannelType, SenderAccount } from '../types/index.ts';
 
 export function AccountsPage() {
@@ -23,7 +22,7 @@ export function AccountsPage() {
     whatsappSupported,
     settings,
     saveSettings,
-    connectGmailSender,
+    refreshWorkspace,
     removeSenderAccount,
     toggleSenderActive,
     updateSenderDailyLimit,
@@ -40,41 +39,40 @@ export function AccountsPage() {
   const waAccounts = senderAccounts.filter((a) => a.channel === 'WHATSAPP');
   const gmailAccounts = senderAccounts.filter((a) => a.channel === 'GMAIL');
 
-  const [backgroundIds, setBackgroundIds] = useState<string[]>([]);
-  const [backgroundBusy, setBackgroundBusy] = useState<string | null>(null);
-  useEffect(() => {
-    const params = new URLSearchParams(window.location.search);
-    const outcome = params.get('gmailBackground');
-    if (!outcome) return;
-    notify(outcome === 'connected' ? 'Gmail background sending enabled' : 'Google authorization failed. Select the matching Gmail account and try again.',
-      outcome === 'connected' ? 'success' : 'error');
-    window.history.replaceState(null, '', window.location.pathname);
-  }, [notify]);
+  const [connections, setConnections] = useState<{ accountIds: string[]; inboxAccountIds: string[] }>({
+    accountIds: [], inboxAccountIds: [],
+  });
+
+  async function loadConnections() {
+    const response = await apiFetch('/api/gmail/background/accounts');
+    if (!response.ok) throw new Error('Could not load Gmail connections');
+    return await response.json() as typeof connections;
+  }
 
   useEffect(() => {
     if (channelTab !== 'GMAIL') return;
     let disposed = false;
-    void apiFetch('/api/gmail/background/accounts')
-      .then((response) => response.ok ? response.json() : null)
-      .then((result) => { if (result && !disposed) setBackgroundIds(result.accountIds); })
+    const refresh = () => void loadConnections()
+      .then((result) => { if (!disposed) setConnections(result); })
       .catch(() => undefined);
-    return () => { disposed = true; };
+    refresh();
+    window.addEventListener('focus', refresh);
+    return () => {
+      disposed = true;
+      window.removeEventListener('focus', refresh);
+    };
   }, [channelTab]);
 
-  const configureBackground = async (account: SenderAccount, disconnect: boolean) => {
-    setBackgroundBusy(account.id);
+  const disconnectGmail = async (account: SenderAccount) => {
     try {
-      const response = await apiFetch(`/api/gmail/background/${disconnect ? 'disconnect' : 'authorize'}`, {
+      const response = await apiFetch('/api/gmail/background/disconnect', {
         method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ accountId: account.id }),
       });
-      const result = await response.json();
-      if (!response.ok) throw new Error(result.error || 'Gmail authorization could not be updated');
-      if (disconnect) setBackgroundIds((previous) => previous.filter((id) => id !== account.id));
-      else window.location.assign(result.url);
+      if (!response.ok) throw new Error('Gmail could not be disconnected');
+      setConnections(await loadConnections());
+      notify('Gmail disconnected', 'success');
     } catch (error) {
-      notify(error instanceof Error ? error.message : 'Gmail authorization could not be updated', 'error');
-    } finally {
-      setBackgroundBusy(null);
+      notify(error instanceof Error ? error.message : 'Gmail could not be disconnected', 'error');
     }
   };
 
@@ -98,11 +96,63 @@ export function AccountsPage() {
     }
   };
 
-  const handleConnectGmail = async (loginHint?: string) => {
+  const handleConnectGmail = async (accountId?: string) => {
+    const popup = window.open('', 'pulseflow-gmail-connect', 'popup,width=520,height=700');
+    if (!popup) {
+      notify('Allow popups for Pulse Flow and try again.', 'error');
+      return;
+    }
     setConnectingGmail(true);
     try {
-      await connectGmailSender(loginHint);
+      const baseline = await loadConnections();
+      const response = await apiFetch('/api/gmail/background/authorize', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ accountId }),
+      });
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.error || 'Could not connect Gmail');
+      const googleUrl = new URL(result.url);
+      if (googleUrl.origin !== 'https://accounts.google.com') throw new Error('Invalid Google authorization URL');
+      await new Promise<void>((resolve, reject) => {
+        let checking = false;
+        const finish = (error?: Error) => {
+          clearInterval(pollTimer);
+          clearTimeout(timeout);
+          window.removeEventListener('message', handleMessage);
+          if (error) reject(error);
+          else resolve();
+        };
+        const handleMessage = (event: MessageEvent) => {
+          if (event.origin !== window.location.origin || event.source !== popup ||
+              event.data?.type !== 'PULSEFLOW_GMAIL_CONNECTION') return;
+          finish(event.data.ok ? undefined : new Error('Google did not complete the Gmail connection.'));
+        };
+        const pollTimer = window.setInterval(async () => {
+          if (checking) return;
+          checking = true;
+          try {
+            const current = await loadConnections();
+            const changed = accountId
+              ? (!baseline.accountIds.includes(accountId) && current.accountIds.includes(accountId))
+                || (!baseline.inboxAccountIds.includes(accountId) && current.inboxAccountIds.includes(accountId))
+              : current.accountIds.some((id) => !baseline.accountIds.includes(id));
+            if (changed) finish();
+          } catch {
+            // Keep waiting while the OAuth popup completes.
+          } finally {
+            checking = false;
+          }
+        }, 3000);
+        const timeout = window.setTimeout(() => finish(new Error('Google connection was not confirmed. Check Accounts before retrying.')), 180000);
+        window.addEventListener('message', handleMessage);
+        popup.location.replace(googleUrl.href);
+      });
+      setConnections(await loadConnections());
+      await refreshWorkspace();
+      notify('Gmail connected', 'success');
+    } catch (error) {
+      notify(error instanceof Error ? error.message : 'Gmail could not connect', 'error');
     } finally {
+      popup.close();
       setConnectingGmail(false);
     }
   };
@@ -293,7 +343,7 @@ export function AccountsPage() {
                 No Gmail accounts connected
               </h3>
               <p className="mt-1 text-xs text-zinc-500 max-w-md mx-auto">
-                Connect a Gmail account, then enable background sending if you want to use it in a campaign.
+                Sign in with Google once to connect an account for campaigns and inbox access.
               </p>
               <button
                 onClick={() => void handleConnectGmail()}
@@ -305,7 +355,8 @@ export function AccountsPage() {
           ) : (
             <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-5">
               {gmailAccounts.map((acc) => {
-                const hasLiveToken = Boolean(getGmailTokenForEmail(acc.identifier));
+                const connected = connections.accountIds.includes(acc.id);
+                const inboxEnabled = connections.inboxAccountIds.includes(acc.id);
                 const pct = Math.min(100, Math.round((acc.sentToday / Math.max(1, acc.dailyLimit)) * 100));
 
                 return (
@@ -343,31 +394,23 @@ export function AccountsPage() {
                       </button>
                     </div>
 
-                    <div className="flex items-center justify-between text-xs">
-                      <span className="text-zinc-500">Sending Session</span>
-                      {hasLiveToken ? (
-                        <span className="inline-flex items-center gap-1 font-semibold text-emerald-600">
-                          <CheckCircle2 className="w-3.5 h-3.5" />
-                          Authorized
-                        </span>
-                      ) : (
-                        <button
-                          onClick={() => void handleConnectGmail(acc.identifier)}
-                          className="inline-flex items-center gap-1 font-semibold text-amber-600 hover:underline cursor-pointer"
-                        >
-                          <RefreshCw className="w-3 h-3" />
-                          Authorize Browser Token
-                        </button>
-                      )}
-                    </div>
-
-                    <div className="flex items-center justify-between gap-3 text-xs">
-                      <span className="text-zinc-500">Background sending</span>
-                      <button type="button" disabled={backgroundBusy === acc.id}
-                        onClick={() => void configureBackground(acc, backgroundIds.includes(acc.id))}
-                        className="font-semibold text-[#5B5CE6] hover:underline disabled:opacity-50">
-                        {backgroundIds.includes(acc.id) ? 'Disconnect background sending' : 'Enable background sending'}
-                      </button>
+                    <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                      <span className={connected ? 'font-semibold text-emerald-700' : 'text-zinc-500'}>
+                        {connected ? (inboxEnabled ? 'Connected' : 'Connected · sending only') : 'Disconnected'}
+                      </span>
+                      <div className="flex flex-wrap gap-3">
+                        {!inboxEnabled && (
+                          <button type="button" disabled={connectingGmail}
+                            onClick={() => void handleConnectGmail(acc.id)}
+                            className="font-semibold text-[#5B5CE6] hover:underline disabled:opacity-50">
+                            {connected ? 'Allow inbox access' : 'Connect Gmail'}
+                          </button>
+                        )}
+                        {connected && (
+                          <button type="button" onClick={() => void disconnectGmail(acc)}
+                            className="text-zinc-600 hover:underline">Disconnect</button>
+                        )}
+                      </div>
                     </div>
 
                     <div>

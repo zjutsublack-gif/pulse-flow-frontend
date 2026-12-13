@@ -152,7 +152,7 @@ export function CampaignsPage({ onNavigate, onOpenCsvModal }: CampaignsPageProps
 
   const handleLaunch = async () => {
     if (effectiveAccountIds.length === 0) {
-      notify(channel === 'GMAIL' ? 'Enable background sending for a Gmail account in Accounts.' : 'Connect a WhatsApp account in Accounts.', 'error');
+      notify(channel === 'GMAIL' ? 'Connect a Gmail account in Accounts.' : 'Connect a WhatsApp account in Accounts.', 'error');
       return;
     }
     if (audienceStats.eligible.length === 0) {
@@ -621,7 +621,7 @@ export function CampaignsPage({ onNavigate, onOpenCsvModal }: CampaignsPageProps
             </div>
 
             {channel === 'GMAIL' && (
-              <p className="text-xs text-zinc-600">Gmail campaigns run on the server after launch. Enable background sending for each selected account in Accounts.</p>
+              <p className="text-xs text-zinc-600">Gmail campaigns run on the server after launch. Connect each Gmail sender in Accounts.</p>
             )}
             <div className="p-4 rounded-2xl bg-[#F8F9FB] text-xs text-zinc-600">
               <strong>NOTE:</strong> Rotating across{' '}

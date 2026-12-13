@@ -8,8 +8,6 @@ import {
   signInWorkspaceWithGoogle,
   signOutWorkspace,
   testFirestoreConnection,
-  getGmailTokenForEmail,
-  connectAdditionalGmailAccount,
 } from '../lib/firebase.ts';
 import {
   ensureUserAndSettings,
@@ -90,7 +88,6 @@ interface WorkspaceContextValue {
   handleSignOut: () => Promise<void>;
   refreshWorkspace: () => Promise<void>;
   saveSettings: (patch: Partial<WorkspaceSettings>) => Promise<void>;
-  connectGmailSender: (loginHint?: string) => Promise<SenderAccount | null>;
   removeSenderAccount: (accountId: string) => Promise<void>;
   toggleSenderActive: (accountId: string, isActive: boolean) => Promise<void>;
   updateSenderDailyLimit: (accountId: string, dailyLimit: number) => Promise<void>;
@@ -457,32 +454,8 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
     if (signInInProgress.current) return;
     signInInProgress.current = true;
     try {
-      const { user: signedInUser, gmailAccessToken } = await signInWorkspaceWithGoogle();
+      const signedInUser = await signInWorkspaceWithGoogle();
       notify(`Signed in as ${signedInUser.email}`, 'success');
-
-      // Persist primary Gmail account in senderAccounts if not already added
-      if (signedInUser.email && gmailAccessToken) {
-        const existing = await listSenderAccounts(signedInUser.uid);
-        const already = existing.find(
-          (a) => a.channel === 'GMAIL' && a.identifier.toLowerCase() === signedInUser.email!.toLowerCase()
-        );
-        if (!already) {
-          await createSenderAccount(signedInUser.uid, {
-            channel: 'GMAIL',
-            identifier: signedInUser.email,
-            displayName: signedInUser.displayName || signedInUser.email.split('@')[0] || 'Primary Gmail',
-            photoUrl: signedInUser.photoURL || '',
-            status: 'CONNECTED',
-            dailyLimit: 50,
-            sentToday: 0,
-            warmupEnabled: true,
-            warmupDay: 1,
-            isActive: true,
-            sessionId: '',
-            lastSentAt: '',
-          });
-        }
-      }
     } catch (err) {
       notify(err instanceof Error ? err.message : 'Google sign-in failed', 'error');
     } finally {
@@ -519,55 +492,18 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
     [notify, settings, user]
   );
 
-  const connectGmailSender = useCallback(
-    async (loginHint?: string): Promise<SenderAccount | null> => {
-      if (!user) return null;
-      try {
-        const res = await connectAdditionalGmailAccount(loginHint);
-        const existing = senderAccounts.find(
-          (a) => a.channel === 'GMAIL' && a.identifier.toLowerCase() === res.email.toLowerCase()
-        );
-        if (existing) {
-          await updateSenderAccount(existing.id, {
-            status: 'CONNECTED',
-            displayName: res.displayName,
-            photoUrl: res.photoUrl,
-          });
-          const updated = { ...existing, status: 'CONNECTED' as const, displayName: res.displayName, photoUrl: res.photoUrl };
-          setSenderAccounts((prev) => prev.map((a) => (a.id === existing.id ? updated : a)));
-          notify(`Authorized Gmail session for ${res.email}`, 'success');
-          return updated;
-        }
-        const created = await createSenderAccount(user.uid, {
-          channel: 'GMAIL',
-          identifier: res.email,
-          displayName: res.displayName,
-          photoUrl: res.photoUrl,
-          status: 'CONNECTED',
-          dailyLimit: settings?.gmailDailyCap || 50,
-          sentToday: 0,
-          warmupEnabled: true,
-          warmupDay: 1,
-          isActive: true,
-          sessionId: '',
-          lastSentAt: '',
-        });
-        setSenderAccounts((prev) => [created, ...prev]);
-        notify(`Connected & saved ${res.email} to rotation pool`, 'success');
-        return created;
-      } catch (err) {
-        notify(err instanceof Error ? err.message : 'Failed to connect Gmail account', 'error');
-        return null;
-      }
-    },
-    [notify, senderAccounts, settings?.gmailDailyCap, user]
-  );
-
   const removeSenderAccount = useCallback(
     async (accountId: string) => {
       const target = senderAccounts.find((a) => a.id === accountId);
       if (target?.channel === 'WHATSAPP' && target.sessionId) {
         await apiFetch(`/api/whatsapp/sessions/${target.sessionId}/logout`, { method: 'POST' }).catch(() => undefined);
+      }
+      if (target?.channel === 'GMAIL') {
+        const response = await apiFetch('/api/gmail/background/disconnect', {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ accountId }),
+        });
+        if (!response.ok) throw new Error('Could not disconnect Gmail before removing this account');
       }
       await deleteSenderAccount(accountId);
       setSenderAccounts((prev) => prev.filter((a) => a.id !== accountId));
@@ -747,21 +683,11 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
         }
         externalMessageId = data.messageId || '';
       } else {
-        const token = getGmailTokenForEmail(account.identifier);
-        if (!token) {
-          return {
-            ok: false,
-            error: `Gmail token expired or not authorized in this browser tab for ${account.identifier}. Re-authorize in Accounts.`,
-          };
-        }
         const res = await apiFetch('/api/gmail/send', {
           method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            Authorization: `Bearer ${token}`,
-          },
+          headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
-            fromEmail: account.identifier,
+            accountId: account.id,
             toEmail: recipientIdentifier,
             subject: subject || `Quick note for ${lead.businessName}`,
             body,
@@ -1120,14 +1046,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
   const syncGmailInboxForAccount = useCallback(
     async (account: SenderAccount): Promise<number> => {
       if (!user) return 0;
-      const token = getGmailTokenForEmail(account.identifier);
-      if (!token) {
-        notify(`Re-authorize ${account.identifier} in Accounts to sync its live Gmail inbox.`, 'info');
-        return 0;
-      }
-      const res = await apiFetch('/api/gmail/inbox?maxResults=15', {
-        headers: { Authorization: `Bearer ${token}` },
-      });
+      const res = await apiFetch(`/api/gmail/inbox?maxResults=15&accountId=${encodeURIComponent(account.id)}`);
       const data = await res.json();
       if (!res.ok) {
         throw new Error(data.error || 'Failed to sync Gmail inbox');
@@ -1283,7 +1202,6 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
     handleSignOut,
     refreshWorkspace,
     saveSettings,
-    connectGmailSender,
     removeSenderAccount,
     toggleSenderActive,
     updateSenderDailyLimit,
