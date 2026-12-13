@@ -12,6 +12,9 @@ import {
   Sparkles,
   Upload,
   Check,
+  Activity,
+  Clock3,
+  Gauge,
 } from 'lucide-react';
 import { useWorkspace } from '../context/WorkspaceContext.tsx';
 import { renderTemplateForLead } from '../utils/spintax.ts';
@@ -28,6 +31,7 @@ export function CampaignsPage({ onNavigate, onOpenCsvModal }: CampaignsPageProps
     leads,
     senderAccounts,
     campaigns,
+    outreachLogs,
     contactedIdentifiersSet,
     launchLiveCampaign,
     toggleCampaignStatus,
@@ -138,6 +142,11 @@ export function CampaignsPage({ onNavigate, onOpenCsvModal }: CampaignsPageProps
     [campaigns, channel]
   );
 
+  const directActivity = useMemo(
+    () => outreachLogs.filter((log) => log.channel === channel && !log.campaignId && !log.pipelineId).slice(0, 12),
+    [outreachLogs, channel]
+  );
+
   const poolDailyCapacity = useMemo(
     () =>
       channelAccounts
@@ -246,11 +255,13 @@ export function CampaignsPage({ onNavigate, onOpenCsvModal }: CampaignsPageProps
         <div className="flex items-center gap-6 overflow-x-auto">
           {[
             { id: 'START' as const, label: 'Start Campaign' },
-            { id: 'LIVE' as const, label: `Live Campaigns (${liveCount})` },
+            { id: 'LIVE' as const, label: `Live Schedules (${liveCount})` },
             { id: 'DIRECT' as const, label: 'Direct Send' },
           ].map((tab) => (
             <button
               key={tab.id}
+              type="button"
+              aria-pressed={subTab === tab.id}
               onClick={() => setSubTab(tab.id)}
               className={`pb-3.5 text-xs font-semibold border-b-2 transition-colors whitespace-nowrap cursor-pointer ${
                 subTab === tab.id
@@ -264,10 +275,13 @@ export function CampaignsPage({ onNavigate, onOpenCsvModal }: CampaignsPageProps
         </div>
 
         {/* Toggle Switch between Gmail & WhatsApp Campaigns */}
-        <div className="pb-3 flex items-center gap-1 p-1 bg-[#F5F5F7] rounded-xl self-start md:self-auto">
+        <div className="mb-3 inline-flex items-center gap-1 p-1 bg-[#F5F5F7] rounded-xl self-start md:self-auto">
           <button
+            aria-pressed={channel === 'GMAIL'}
             onClick={() => {
               setChannel('GMAIL');
+              setDirectAccountId('');
+              setDirectLeadId('');
               setSelectedAccountIds([]);
             }}
             className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold flex items-center gap-1.5 cursor-pointer ${
@@ -278,8 +292,12 @@ export function CampaignsPage({ onNavigate, onOpenCsvModal }: CampaignsPageProps
             Email (Gmail)
           </button>
           <button
+            aria-pressed={channel === 'WHATSAPP'}
             onClick={() => {
               setChannel('WHATSAPP');
+              setDirectAccountId('');
+              setDirectLeadId('');
+              setEditorMode((mode) => mode === 'SUBJECT' ? 'BODY' : mode);
               setSelectedAccountIds([]);
             }}
             className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold flex items-center gap-1.5 cursor-pointer ${
@@ -295,342 +313,363 @@ export function CampaignsPage({ onNavigate, onOpenCsvModal }: CampaignsPageProps
       {/* TAB 1: START CAMPAIGN */}
       {subTab === 'START' && (
         <div className="space-y-5">
-          {/* Header Bar */}
-          <div className="bg-white rounded-[22px] border border-black/[0.06] p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-            <div className="flex flex-wrap items-center gap-3">
-              <h2 className="text-base font-extrabold tracking-tight text-[#18181B]">
-                START {channel === 'GMAIL' ? 'EMAIL' : 'WHATSAPP'} CAMPAIGN
+          <header className="flex flex-col gap-4 px-1 py-2 lg:flex-row lg:items-end lg:justify-between">
+            <div>
+              <h2 className="text-2xl font-extrabold tracking-tight text-[#18181B] sm:text-3xl">
+                Start {channel === 'GMAIL' ? 'email' : 'WhatsApp'} campaign
               </h2>
-              <input
-                type="text"
-                value={campaignName}
-                onChange={(e) => setCampaignName(e.target.value)}
-                className="h-9 px-3.5 rounded-xl bg-[#F5F5F7] text-xs font-semibold text-[#18181B] outline-none focus:bg-white focus:ring-2 focus:ring-[#5B5CE6]/30"
-              />
+              <p className="mt-1 text-sm text-zinc-500">Choose senders, set your audience, and preview the message before launch.</p>
             </div>
+            <div className="flex w-full flex-col gap-2 sm:flex-row sm:items-end lg:w-auto">
+              <label className="min-w-0 flex-1 text-xs font-semibold text-zinc-600">
+                Campaign name
+                <input
+                  type="text"
+                  value={campaignName}
+                  onChange={(e) => setCampaignName(e.target.value)}
+                  className="mt-1 h-10 w-full rounded-xl border border-black/10 bg-white px-3.5 text-sm text-[#18181B] outline-none focus:border-[#5B5CE6] lg:w-60"
+                />
+              </label>
+              <button
+                type="button"
+                onClick={() => void handleLaunch()}
+                disabled={launching}
+                className="flex h-10 shrink-0 items-center justify-center gap-2 rounded-xl bg-[#5B5CE6] px-5 text-xs font-semibold text-white transition-colors hover:bg-[#494AD5] disabled:opacity-50"
+              >
+                <Play className="h-3.5 w-3.5 fill-current" />
+                {launching ? 'Launching…' : 'Launch Live'}
+              </button>
+            </div>
+          </header>
 
-            <button
-              onClick={() => void handleLaunch()}
-              disabled={launching}
-              className="px-5 py-2.5 rounded-xl bg-[#5B5CE6] hover:bg-[#494AD5] text-white text-xs font-semibold transition-colors flex items-center gap-2 cursor-pointer disabled:opacity-50 self-start sm:self-auto"
-            >
-              <Play className="w-3.5 h-3.5 fill-current" />
-              {launching ? 'Launching...' : 'Launch Live'}
-            </button>
-          </div>
+          <div className="grid items-start gap-5 xl:grid-cols-[minmax(0,2fr)_minmax(19rem,1fr)]">
+            <div className="min-w-0 space-y-5">
+              {/* Row 1: Account Stack + Contact List */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-5">
+                {/* Left: Account Stack */}
+                <div className="bg-white rounded-[22px] border border-black/[0.06] p-6 space-y-4">
+                  <div className="flex items-center justify-between">
+                    <div>
+                      <p className="text-[11px] font-semibold text-zinc-400">AUTO-ROTATION LOGIC</p>
+                      <h3 className="text-base font-bold text-[#18181B]">Account Stack</h3>
+                    </div>
+                    <button
+                      onClick={() => onNavigate('accounts')}
+                      className="px-3 py-1.5 rounded-xl border border-black/10 text-xs font-semibold text-[#5B5CE6] hover:bg-[#5B5CE6]/5 cursor-pointer flex items-center gap-1"
+                    >
+                      <Plus className="w-3.5 h-3.5" />
+                      Manage senders
+                    </button>
+                  </div>
 
-          {/* Row 1: Account Stack + Contact List */}
-          <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
-            {/* Left: Account Stack */}
-            <div className="bg-white rounded-[22px] border border-black/[0.06] p-6 space-y-4">
-              <div className="flex items-center justify-between">
-                <div>
-                  <p className="text-[11px] font-semibold text-zinc-400">AUTO-ROTATION LOGIC</p>
-                  <h3 className="text-base font-bold text-[#18181B]">Account Stack</h3>
-                </div>
-                <button
-                  onClick={() => onNavigate('accounts')}
-                  className="px-3 py-1.5 rounded-xl border border-black/10 text-xs font-semibold text-[#5B5CE6] hover:bg-[#5B5CE6]/5 cursor-pointer flex items-center gap-1"
-                >
-                  <Plus className="w-3.5 h-3.5" />
-                  Add / Rotate Accounts
-                </button>
-              </div>
-
-              {rotationAccounts.length === 0 ? (
-                <div className="p-4 rounded-2xl bg-[#F8F9FB] text-xs text-zinc-500">
-                  No active {channel} accounts found. Connect accounts in the Accounts page first.
-                </div>
-              ) : (
-                <div className="space-y-2 max-h-48 overflow-y-auto pr-1">
-                  {rotationAccounts.map((acc) => {
-                    const checked = effectiveAccountIds.includes(acc.id);
-                    return (
-                      <button
-                        key={acc.id}
-                        type="button"
-                        onClick={() => {
-                          const current = new Set(effectiveAccountIds);
-                          if (current.has(acc.id)) current.delete(acc.id);
-                          else current.add(acc.id);
-                          setSelectedAccountIds(Array.from(current));
-                        }}
-                        className={`w-full px-3.5 py-2.5 rounded-xl border text-left flex items-center justify-between text-xs cursor-pointer ${
-                          checked ? 'border-[#5B5CE6]/40 bg-[#5B5CE6]/[0.04]' : 'border-black/5 bg-[#F8F9FB]'
-                        }`}
-                      >
-                        <div className="flex items-center gap-2.5 min-w-0">
-                          <span
-                            className={`w-4 h-4 rounded-md flex items-center justify-center ${
-                              checked ? 'bg-[#5B5CE6] text-white' : 'border border-zinc-300 bg-white'
+                  {rotationAccounts.length === 0 ? (
+                    <div className="p-4 rounded-2xl bg-[#F8F9FB] text-xs text-zinc-500">
+                      No active {channel} accounts found. Connect accounts in the Accounts page first.
+                    </div>
+                  ) : (
+                    <div className="space-y-2 max-h-48 overflow-y-auto pr-1">
+                      {rotationAccounts.map((acc) => {
+                        const checked = effectiveAccountIds.includes(acc.id);
+                        return (
+                          <button
+                            key={acc.id}
+                            type="button"
+                            onClick={() => {
+                              const current = new Set(effectiveAccountIds);
+                              if (current.has(acc.id)) current.delete(acc.id);
+                              else current.add(acc.id);
+                              setSelectedAccountIds(Array.from(current));
+                            }}
+                            className={`w-full px-3.5 py-2.5 rounded-xl border text-left flex items-center justify-between text-xs cursor-pointer ${
+                              checked ? 'border-[#5B5CE6]/40 bg-[#5B5CE6]/[0.04]' : 'border-black/5 bg-[#F8F9FB]'
                             }`}
                           >
-                            {checked && <Check className="w-3 h-3" />}
-                          </span>
-                          <span className="font-semibold text-[#18181B] truncate">{acc.identifier}</span>
-                        </div>
-                        <span className="tabular-nums text-zinc-500 shrink-0">
-                          {acc.sentToday}/{acc.dailyLimit}/day
-                        </span>
-                      </button>
-                    );
-                  })}
-                </div>
-              )}
-
-              <p className="text-xs text-zinc-500 tabular-nums pt-1">
-                {effectiveAccountIds.length} Connected {channel === 'GMAIL' ? 'Gmails' : 'WhatsApp Numbers'} ·{' '}
-                <strong className="text-[#18181B]">{poolDailyCapacity}/day capacity</strong>
-              </p>
-            </div>
-
-            {/* Right: Contact List */}
-            <div className="bg-white rounded-[22px] border border-black/[0.06] p-6 space-y-4">
-              <div className="flex items-center justify-between">
-                <div>
-                  <p className="text-[11px] font-semibold text-zinc-400">AUDIENCE SEGMENT</p>
-                  <h3 className="text-base font-bold text-[#18181B]">Contact List</h3>
-                </div>
-                <button
-                  onClick={onOpenCsvModal}
-                  className="px-3 py-1.5 rounded-xl border border-black/10 text-xs font-semibold text-[#18181B] hover:bg-zinc-50 cursor-pointer flex items-center gap-1.5"
-                >
-                  <Upload className="w-3.5 h-3.5" />
-                  Import CSV
-                </button>
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-[11px] font-semibold text-zinc-500 mb-1">Lead List</label>
-                  <select
-                    value={targetListId}
-                    onChange={(e) => setTargetListId(e.target.value)}
-                    className="w-full h-10 px-3 rounded-xl border border-black/10 text-xs font-medium bg-white"
-                  >
-                    <option value="ALL">
-                      All Lists ({(leads.length || totalEligibleFromLists).toLocaleString()})
-                    </option>
-                    {leadLists.map((list) => (
-                      <option key={list.id} value={list.id}>
-                        {list.name} ({list.eligibleCount.toLocaleString()})
-                      </option>
-                    ))}
-                  </select>
-                </div>
-
-                <div>
-                  <label className="block text-[11px] font-semibold text-zinc-500 mb-1">Category Tag</label>
-                  <select
-                    value={targetTag}
-                    onChange={(e) => setTargetTag(e.target.value)}
-                    className="w-full h-10 px-3 rounded-xl border border-black/10 text-xs font-medium bg-white"
-                  >
-                    {availableTags.map((t) => (
-                      <option key={t} value={t}>
-                        {t === 'ALL' ? 'All Tags' : t}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-              </div>
-
-              <div className="p-4 rounded-2xl bg-[#F8F9FB] grid grid-cols-3 gap-3 text-xs tabular-nums">
-                <div>
-                  <p className="text-zinc-400">Matched</p>
-                  <p className="text-base font-bold text-[#18181B]">
-                    {audienceStats.totalMatched.toLocaleString()}
-                  </p>
-                </div>
-                <div>
-                  <p className="text-zinc-400">Eligible</p>
-                  <p className="text-base font-bold text-emerald-600">
-                    {audienceStats.eligible.length.toLocaleString()}
-                  </p>
-                </div>
-                <div>
-                  <p className="text-zinc-400">Excluded</p>
-                  <p className="text-base font-bold text-orange-600">
-                    {audienceStats.excludedCount.toLocaleString()}
-                  </p>
-                </div>
-              </div>
-            </div>
-          </div>
-
-          {/* Row 2: Text Template */}
-          <div className="bg-white rounded-[22px] border border-black/[0.06] p-6 space-y-4">
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <h3 className="text-base font-bold text-[#18181B]">Text Template</h3>
-              <div className="flex items-center gap-1 p-1 bg-[#F5F5F7] rounded-xl">
-                {channel === 'GMAIL' && (
-                  <button
-                    onClick={() => setEditorMode('SUBJECT')}
-                    className={`px-3 py-1.5 rounded-lg text-xs font-semibold cursor-pointer ${
-                      editorMode === 'SUBJECT' ? 'bg-white text-[#18181B] shadow-xs' : 'text-zinc-500'
-                    }`}
-                  >
-                    SUBJECT
-                  </button>
-                )}
-                <button
-                  onClick={() => setEditorMode('BODY')}
-                  className={`px-3 py-1.5 rounded-lg text-xs font-semibold cursor-pointer ${
-                    editorMode === 'BODY' ? 'bg-white text-[#18181B] shadow-xs' : 'text-zinc-500'
-                  }`}
-                >
-                  BODY
-                </button>
-                <button
-                  onClick={() => setEditorMode('FOLLOWUP')}
-                  className={`px-3 py-1.5 rounded-lg text-xs font-semibold cursor-pointer ${
-                    editorMode === 'FOLLOWUP' ? 'bg-white text-[#18181B] shadow-xs' : 'text-zinc-500'
-                  }`}
-                >
-                  FOLLOW-UP
-                </button>
-              </div>
-            </div>
-
-            {editorMode === 'SUBJECT' && channel === 'GMAIL' ? (
-              <input
-                type="text"
-                value={subjectTemplate}
-                onChange={(e) => setSubjectTemplate(e.target.value)}
-                className="w-full h-11 px-4 rounded-xl border border-black/10 text-sm outline-none focus:border-[#5B5CE6]"
-              />
-            ) : editorMode === 'BODY' ? (
-              <textarea
-                rows={6}
-                value={bodyTemplate}
-                onChange={(e) => setBodyTemplate(e.target.value)}
-                className="w-full p-4 rounded-xl border border-black/10 text-sm outline-none focus:border-[#5B5CE6]"
-              />
-            ) : (
-              <textarea
-                rows={5}
-                value={followUpTemplate}
-                onChange={(e) => setFollowUpTemplate(e.target.value)}
-                className="w-full p-4 rounded-xl border border-black/10 text-sm outline-none focus:border-[#5B5CE6]"
-              />
-            )}
-
-            <div className="flex flex-col md:flex-row md:items-center justify-between gap-2 text-xs text-zinc-500">
-              <span>
-                Variables: <code className="font-mono-tabular">{'{{firstName}}'}</code>,{' '}
-                <code className="font-mono-tabular">{'{{businessName}}'}</code>,{' '}
-                <code className="font-mono-tabular">{'{{category}}'}</code>,{' '}
-                <code className="font-mono-tabular">{'{{city}}'}</code>,{' '}
-                <code className="font-mono-tabular">{'{{rating}}'}</code>,{' '}
-                <code className="font-mono-tabular">{'{{reviewHighlight}}'}</code>, spintax{' '}
-                <code className="font-mono-tabular">{'{Hi|Hello}'}</code>
-              </span>
-            </div>
-
-            {previewLead && (
-              <div className="p-4 rounded-2xl bg-[#F8F9FB] border border-black/5 text-xs space-y-1">
-                <p className="font-semibold text-zinc-400">
-                  Live Preview ({previewLead.businessName})
-                </p>
-                {channel === 'GMAIL' && (
-                  <p className="font-semibold text-[#18181B]">
-                    Subject: {renderTemplateForLead(subjectTemplate, previewLead)}
-                  </p>
-                )}
-                <p className="text-zinc-700 whitespace-pre-line">
-                  {renderTemplateForLead(
-                    editorMode === 'FOLLOWUP' ? followUpTemplate : bodyTemplate,
-                    previewLead
+                            <div className="flex items-center gap-2.5 min-w-0">
+                              <span
+                                className={`w-4 h-4 rounded-md flex items-center justify-center ${
+                                  checked ? 'bg-[#5B5CE6] text-white' : 'border border-zinc-300 bg-white'
+                                }`}
+                              >
+                                {checked && <Check className="w-3 h-3" />}
+                              </span>
+                              <span className="font-semibold text-[#18181B] truncate">{acc.identifier}</span>
+                            </div>
+                            <span className="tabular-nums text-zinc-500 shrink-0">
+                              {acc.sentToday}/{acc.dailyLimit}/day
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
                   )}
-                </p>
+
+                  <p className="text-xs text-zinc-500 tabular-nums pt-1">
+                    {effectiveAccountIds.length} Connected {channel === 'GMAIL' ? 'Gmails' : 'WhatsApp Numbers'} ·{' '}
+                    <strong className="text-[#18181B]">{poolDailyCapacity}/day capacity</strong>
+                  </p>
+                </div>
+
+                {/* Right: Contact List */}
+                <div className="bg-white rounded-[22px] border border-black/[0.06] p-6 space-y-4">
+                  <div className="flex items-center justify-between">
+                    <div>
+                      <p className="text-[11px] font-semibold text-zinc-400">AUDIENCE SEGMENT</p>
+                      <h3 className="text-base font-bold text-[#18181B]">Contact List</h3>
+                    </div>
+                    <button
+                      onClick={onOpenCsvModal}
+                      className="px-3 py-1.5 rounded-xl border border-black/10 text-xs font-semibold text-[#18181B] hover:bg-zinc-50 cursor-pointer flex items-center gap-1.5"
+                    >
+                      <Upload className="w-3.5 h-3.5" />
+                      Import CSV
+                    </button>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                      <label className="block text-[11px] font-semibold text-zinc-500 mb-1">Lead List</label>
+                      <select
+                        value={targetListId}
+                        onChange={(e) => setTargetListId(e.target.value)}
+                        className="w-full h-10 px-3 rounded-xl border border-black/10 text-xs font-medium bg-white"
+                      >
+                        <option value="ALL">
+                          All Lists ({(leads.length || totalEligibleFromLists).toLocaleString()})
+                        </option>
+                        {leadLists.map((list) => (
+                          <option key={list.id} value={list.id}>
+                            {list.name} ({list.eligibleCount.toLocaleString()})
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+
+                    <div>
+                      <label className="block text-[11px] font-semibold text-zinc-500 mb-1">Category Tag</label>
+                      <select
+                        value={targetTag}
+                        onChange={(e) => setTargetTag(e.target.value)}
+                        className="w-full h-10 px-3 rounded-xl border border-black/10 text-xs font-medium bg-white"
+                      >
+                        {availableTags.map((t) => (
+                          <option key={t} value={t}>
+                            {t === 'ALL' ? 'All Tags' : t}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  </div>
+
+                  <div className="p-4 rounded-2xl bg-[#F8F9FB] grid grid-cols-3 gap-3 text-xs tabular-nums">
+                    <div>
+                      <p className="text-zinc-400">Matched</p>
+                      <p className="text-base font-bold text-[#18181B]">
+                        {audienceStats.totalMatched.toLocaleString()}
+                      </p>
+                    </div>
+                    <div>
+                      <p className="text-zinc-400">Eligible</p>
+                      <p className="text-base font-bold text-emerald-600">
+                        {audienceStats.eligible.length.toLocaleString()}
+                      </p>
+                    </div>
+                    <div>
+                      <p className="text-zinc-400">Excluded</p>
+                      <p className="text-base font-bold text-orange-600">
+                        {audienceStats.excludedCount.toLocaleString()}
+                      </p>
+                    </div>
+                  </div>
+                </div>
               </div>
-            )}
-          </div>
 
-          {/* Row 3: Velocity Limits & Iteration Stats */}
-          <div className="bg-white rounded-[22px] border border-black/[0.06] p-6 space-y-5">
-            <h3 className="text-base font-bold text-[#18181B]">VELOCITY LIMITS & ITERATION STATS</h3>
+              {/* Row 2: Text Template */}
+              <div className="bg-white rounded-[22px] border border-black/[0.06] p-6 space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <h3 className="text-base font-bold text-[#18181B]">Text Template</h3>
+                  <div className="flex items-center gap-1 p-1 bg-[#F5F5F7] rounded-xl">
+                    {channel === 'GMAIL' && (
+                      <button
+                        onClick={() => setEditorMode('SUBJECT')}
+                        className={`px-3 py-1.5 rounded-lg text-xs font-semibold cursor-pointer ${
+                          editorMode === 'SUBJECT' ? 'bg-white text-[#18181B] shadow-xs' : 'text-zinc-500'
+                        }`}
+                      >
+                        SUBJECT
+                      </button>
+                    )}
+                    <button
+                      onClick={() => setEditorMode('BODY')}
+                      className={`px-3 py-1.5 rounded-lg text-xs font-semibold cursor-pointer ${
+                        editorMode === 'BODY' ? 'bg-white text-[#18181B] shadow-xs' : 'text-zinc-500'
+                      }`}
+                    >
+                      BODY
+                    </button>
+                    <button
+                      onClick={() => setEditorMode('FOLLOWUP')}
+                      className={`px-3 py-1.5 rounded-lg text-xs font-semibold cursor-pointer ${
+                        editorMode === 'FOLLOWUP' ? 'bg-white text-[#18181B] shadow-xs' : 'text-zinc-500'
+                      }`}
+                    >
+                      FOLLOW-UP
+                    </button>
+                  </div>
+                </div>
 
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-              <div>
-                <div className="flex justify-between text-xs font-semibold mb-2">
-                  <span className="text-zinc-600">
-                    {channel === 'GMAIL' ? 'Emails' : 'Messages'} per hour / account
+                {editorMode === 'SUBJECT' && channel === 'GMAIL' ? (
+                  <input
+                    type="text"
+                    value={subjectTemplate}
+                    onChange={(e) => setSubjectTemplate(e.target.value)}
+                    className="w-full h-11 px-4 rounded-xl border border-black/10 text-sm outline-none focus:border-[#5B5CE6]"
+                  />
+                ) : editorMode === 'BODY' ? (
+                  <textarea
+                    rows={6}
+                    value={bodyTemplate}
+                    onChange={(e) => setBodyTemplate(e.target.value)}
+                    className="w-full p-4 rounded-xl border border-black/10 text-sm outline-none focus:border-[#5B5CE6]"
+                  />
+                ) : (
+                  <textarea
+                    rows={5}
+                    value={followUpTemplate}
+                    onChange={(e) => setFollowUpTemplate(e.target.value)}
+                    className="w-full p-4 rounded-xl border border-black/10 text-sm outline-none focus:border-[#5B5CE6]"
+                  />
+                )}
+
+                <div className="flex flex-col md:flex-row md:items-center justify-between gap-2 text-xs text-zinc-500">
+                  <span>
+                    Variables: <code className="font-mono-tabular">{'{{firstName}}'}</code>,{' '}
+                    <code className="font-mono-tabular">{'{{businessName}}'}</code>,{' '}
+                    <code className="font-mono-tabular">{'{{category}}'}</code>,{' '}
+                    <code className="font-mono-tabular">{'{{city}}'}</code>,{' '}
+                    <code className="font-mono-tabular">{'{{rating}}'}</code>,{' '}
+                    <code className="font-mono-tabular">{'{{reviewHighlight}}'}</code>, spintax{' '}
+                    <code className="font-mono-tabular">{'{Hi|Hello}'}</code>
                   </span>
-                  <span className="tabular-nums text-[#5B5CE6]">{emailsPerHour}/hr</span>
                 </div>
-                <input
+
+                {previewLead && (
+                  <div className="p-4 rounded-2xl bg-[#F8F9FB] border border-black/5 text-xs space-y-1">
+                    <p className="font-semibold text-zinc-400">
+                      Live Preview ({previewLead.businessName})
+                    </p>
+                    {channel === 'GMAIL' && (
+                      <p className="font-semibold text-[#18181B]">
+                        Subject: {renderTemplateForLead(subjectTemplate, previewLead)}
+                      </p>
+                    )}
+                    <p className="text-zinc-700 whitespace-pre-line">
+                      {renderTemplateForLead(
+                        editorMode === 'FOLLOWUP' ? followUpTemplate : bodyTemplate,
+                        previewLead
+                      )}
+                    </p>
+                  </div>
+                )}
+              </div>
+
+            </div>
+            <aside aria-label="Sending schedule" className="min-w-0 space-y-5">
+              <section className="space-y-5 rounded-[22px] border border-black/[0.06] bg-white p-5">
+                <h3 className="flex items-center gap-2 text-base font-bold text-[#18181B]">
+                  <Gauge className="h-4 w-4 text-[#5B5CE6]" />
+                  Velocity limits
+                </h3>
+
+                <div className="space-y-5">
+                  <div>
+                    <div className="flex justify-between text-xs font-semibold mb-2">
+                      <span className="text-zinc-600">
+                        {channel === 'GMAIL' ? 'Emails' : 'Messages'} per hour / account
+                      </span>
+                      <span className="tabular-nums text-[#5B5CE6]">{emailsPerHour}/hr</span>
+                    </div>
+                    <input
+                      aria-label="Sends per hour per account"
                   type="range"
-                  min={1}
-                  max={600}
-                  value={emailsPerHour}
-                  onChange={(e) => setEmailsPerHour(Number(e.target.value))}
-                  className="w-full accent-[#5B5CE6]"
-                />
-              </div>
+                      min={1}
+                      max={600}
+                      value={emailsPerHour}
+                      onChange={(e) => setEmailsPerHour(Number(e.target.value))}
+                      className="w-full accent-[#5B5CE6]"
+                    />
+                  </div>
 
-              {channel === 'GMAIL' ? (
-                <div>
-                  <label htmlFor="campaign-custom-delay" className="block text-xs font-semibold text-zinc-600 mb-2">
-                    Custom delay between sends (seconds)
-                  </label>
-                  <input id="campaign-custom-delay" type="number" min={0} max={3600}
-                    value={customDelay}
-                    onChange={(e) => setCustomDelay(Math.min(3600, Math.max(0, Number(e.target.value) || 0)))}
-                    className="w-full h-10 px-3 rounded-xl border border-black/10 text-xs tabular-nums"
-                  />
-                  <p className="mt-1 text-xs text-zinc-500">0 uses automatic pacing.</p>
+                  {channel === 'GMAIL' ? (
+                    <div>
+                      <label htmlFor="campaign-custom-delay" className="block text-xs font-semibold text-zinc-600 mb-2">
+                        Custom delay between sends (seconds)
+                      </label>
+                      <input id="campaign-custom-delay" type="number" min={0} max={3600}
+                        value={customDelay}
+                        onChange={(e) => setCustomDelay(Math.min(3600, Math.max(0, Number(e.target.value) || 0)))}
+                        className="w-full h-10 px-3 rounded-xl border border-black/10 text-xs tabular-nums"
+                      />
+                      <p className="mt-1 text-xs text-zinc-500">0 uses automatic pacing.</p>
+                    </div>
+                  ) : (
+                  <div>
+                    <label className="block text-xs font-semibold text-zinc-600 mb-2">
+                      Randomized Delay Window (seconds)
+                    </label>
+                    <div className="flex items-center gap-2">
+                      <input
+                        type="number"
+                        min={5}
+                        value={delayMinSec}
+                        onChange={(e) => setDelayMinSec(Math.max(5, Number(e.target.value) || 15))}
+                        className="w-full h-10 px-3 rounded-xl border border-black/10 text-xs tabular-nums"
+                      />
+                      <span className="text-xs text-zinc-400">to</span>
+                      <input
+                        type="number"
+                        min={delayMinSec}
+                        value={delayMaxSec}
+                        onChange={(e) => setDelayMaxSec(Math.max(delayMinSec, Number(e.target.value) || 60))}
+                        className="w-full h-10 px-3 rounded-xl border border-black/10 text-xs tabular-nums"
+                      />
+                    </div>
+                  </div>
+                  )}
                 </div>
-              ) : (
-              <div>
-                <label className="block text-xs font-semibold text-zinc-600 mb-2">
-                  Randomized Delay Window (seconds)
-                </label>
-                <div className="flex items-center gap-2">
-                  <input
-                    type="number"
-                    min={5}
-                    value={delayMinSec}
-                    onChange={(e) => setDelayMinSec(Math.max(5, Number(e.target.value) || 15))}
-                    className="w-full h-10 px-3 rounded-xl border border-black/10 text-xs tabular-nums"
-                  />
-                  <span className="text-xs text-zinc-400">to</span>
-                  <input
-                    type="number"
-                    min={delayMinSec}
-                    value={delayMaxSec}
-                    onChange={(e) => setDelayMaxSec(Math.max(delayMinSec, Number(e.target.value) || 60))}
-                    className="w-full h-10 px-3 rounded-xl border border-black/10 text-xs tabular-nums"
-                  />
+
+              </section>
+
+              <section className="space-y-4 rounded-[22px] border border-black/[0.06] bg-white p-5">
+                <h3 className="flex items-center gap-2 text-base font-bold text-[#18181B]">
+                  <Clock3 className="h-4 w-4 text-[#5B5CE6]" />
+                  Iteration stats
+                </h3>
+                <dl className="grid grid-cols-2 gap-2">
+                  <div className="rounded-xl bg-[#F5F5F7] p-3">
+                    <dt className="text-[11px] font-semibold leading-tight text-zinc-600">Estimated cycle</dt>
+                    <dd className="mt-1 text-lg font-bold tabular-nums text-[#18181B]">{cycleHours.toFixed(1)} hrs</dd>
+                  </div>
+                  <div className="rounded-xl bg-[#F5F5F7] p-3">
+                    <dt className="text-[11px] font-semibold leading-tight text-zinc-600">Daily pool limit</dt>
+                    <dd className="mt-1 text-lg font-bold tabular-nums text-[#18181B]">
+                      {poolDailyCapacity.toLocaleString()} <span className="text-[11px] font-medium text-zinc-500">/ day</span>
+                    </dd>
+                  </div>
+                </dl>
+
+                {channel === 'GMAIL' && (
+                  <p className="text-xs text-zinc-600">Gmail campaigns run on the server after launch. Connect each Gmail sender in Accounts.</p>
+                )}
+                <div className="p-4 rounded-2xl bg-[#F8F9FB] text-xs text-zinc-600">
+                  Rotating across{' '}
+                  <strong className="text-[#18181B]">{effectiveAccountIds.length}</strong> active{' '}
+                  {channel === 'GMAIL' ? 'Gmail' : 'WhatsApp'} accounts for{' '}
+                  <strong className="text-[#18181B]">{audienceStats.eligible.length}</strong> eligible contacts.{' '}
+                  {channel === 'GMAIL' && `Each account waits at least ${hourlyIntervalMs(emailsPerHour) / 1000}s between emails. Actual volume depends on account caps and provider limits. `}
+                  <strong className="text-orange-600">{audienceStats.excludedCount}</strong> previously contacted or DNC leads were automatically excluded.
                 </div>
-              </div>
-              )}
-            </div>
-
-            <div className="grid grid-cols-2 gap-4 pt-2 border-t border-black/5">
-              <div>
-                <p className="text-[11px] font-semibold text-zinc-400">ESTIMATED CYCLE TIME</p>
-                <p className="text-xl font-bold tabular-nums text-[#18181B]">{cycleHours.toFixed(1)} hrs</p>
-              </div>
-              <div>
-                <p className="text-[11px] font-semibold text-zinc-400">DAILY POOL LIMIT</p>
-                <p className="text-xl font-bold tabular-nums text-[#18181B]">
-                  {poolDailyCapacity.toLocaleString()} sends/day
-                </p>
-              </div>
-            </div>
-
-            {channel === 'GMAIL' && (
-              <p className="text-xs text-zinc-600">Gmail campaigns run on the server after launch. Connect each Gmail sender in Accounts.</p>
-            )}
-            <div className="p-4 rounded-2xl bg-[#F8F9FB] text-xs text-zinc-600">
-              <strong>NOTE:</strong> Rotating across{' '}
-              <strong className="text-[#18181B]">{effectiveAccountIds.length}</strong> active{' '}
-              {channel === 'GMAIL' ? 'Gmail' : 'WhatsApp'} accounts for{' '}
-              <strong className="text-[#18181B]">{audienceStats.eligible.length}</strong> eligible contacts.{' '}
-              {channel === 'GMAIL' && `Each account waits at least ${hourlyIntervalMs(emailsPerHour) / 1000}s between emails. Actual volume depends on account caps and provider limits. `}
-              <strong className="text-orange-600">{audienceStats.excludedCount}</strong> previously contacted or DNC leads were automatically excluded.
-            </div>
+              </section>
+              </aside>
           </div>
         </div>
       )}
@@ -638,6 +677,16 @@ export function CampaignsPage({ onNavigate, onOpenCsvModal }: CampaignsPageProps
       {/* TAB 2: LIVE CAMPAIGNS */}
       {subTab === 'LIVE' && (
         <div className="space-y-4">
+          <header className="flex flex-wrap items-end justify-between gap-3 px-1 py-2">
+            <div>
+              <h2 className="text-2xl font-extrabold tracking-tight text-[#18181B]">Live schedules</h2>
+              <p className="mt-1 text-sm text-zinc-500">Track delivery and manage your {channel === 'GMAIL' ? 'email' : 'WhatsApp'} campaigns.</p>
+            </div>
+            <button type="button" onClick={() => setSubTab('START')}
+              className="inline-flex items-center gap-2 rounded-xl bg-[#5B5CE6] px-4 py-2.5 text-xs font-semibold text-white hover:bg-[#494AD5]">
+              <Plus className="h-4 w-4" /> Start Campaign
+            </button>
+          </header>
           {channelCampaigns.length === 0 ? (
             <div className="bg-white rounded-[24px] border border-black/[0.06] p-12 text-center">
               <p className="text-base font-semibold text-[#18181B]">
@@ -743,101 +792,133 @@ export function CampaignsPage({ onNavigate, onOpenCsvModal }: CampaignsPageProps
 
       {/* TAB 3: DIRECT SEND */}
       {subTab === 'DIRECT' && (
-        <div className="bg-white rounded-[22px] border border-black/[0.06] p-6 space-y-4 max-w-2xl">
-          <h3 className="text-base font-bold text-[#18181B]">
-            Direct {channel === 'GMAIL' ? 'Gmail' : 'WhatsApp'} Send
-          </h3>
+        <div className="space-y-5">
+          <header className="px-1 py-2">
+            <h2 className="text-2xl font-extrabold tracking-tight text-[#18181B]">Direct send</h2>
+            <p className="mt-1 text-sm text-zinc-500">Send a message to one lead and review recent activity.</p>
+          </header>
+          <div className="grid items-start gap-5 xl:grid-cols-[minmax(0,2fr)_minmax(19rem,1fr)]">
+            <section className="min-w-0 space-y-4 rounded-[22px] border border-black/[0.06] bg-white p-5">
+              <h3 className="flex items-center gap-2 text-base font-bold text-[#18181B]">
+                <Send className="h-4 w-4 text-[#5B5CE6]" />
+                Compose {channel === 'GMAIL' ? 'email' : 'WhatsApp message'}
+              </h3>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <div>
-              <label className="block text-xs font-semibold text-zinc-600 mb-1">Recipient Lead</label>
-              <input
-                type="text"
-                value={directLeadQuery}
-                onChange={(e) => setDirectLeadQuery(e.target.value)}
-                placeholder={`Filter ${leads.length.toLocaleString()} leads by name, phone, email...`}
-                className="w-full h-9 px-3 rounded-xl border border-black/10 text-xs mb-1.5 outline-none focus:border-[#5B5CE6]"
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-semibold text-zinc-600 mb-1">Recipient Lead</label>
+                  <input
+                    type="text"
+                    value={directLeadQuery}
+                    onChange={(e) => setDirectLeadQuery(e.target.value)}
+                    placeholder={`Filter ${leads.length.toLocaleString()} leads by name, phone, email...`}
+                    className="w-full h-9 px-3 rounded-xl border border-black/10 text-xs mb-1.5 outline-none focus:border-[#5B5CE6]"
+                  />
+                  <select
+                    value={directLeadId}
+                    onChange={(e) => setDirectLeadId(e.target.value)}
+                    className="w-full h-10 px-3 rounded-xl border border-black/10 text-xs bg-white"
+                  >
+                    <option value="">Select lead...</option>
+                    {leads
+                      .filter((l) => {
+                        if (channel === 'GMAIL' ? !l.emailPrimary : !l.phoneE164) return false;
+                        const q = directLeadQuery.trim().toLowerCase();
+                        if (!q) return true;
+                        return (
+                          l.businessName.toLowerCase().includes(q) ||
+                          l.emailPrimary.toLowerCase().includes(q) ||
+                          l.phoneE164.toLowerCase().includes(q) ||
+                          l.city.toLowerCase().includes(q)
+                        );
+                      })
+                      .slice(0, 100)
+                      .map((l) => (
+                        <option key={l.id} value={l.id}>
+                          {l.businessName} ({channel === 'GMAIL' ? l.emailPrimary : l.phoneE164})
+                        </option>
+                      ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold text-zinc-600 mb-1">Sender Account</label>
+                  <select
+                    value={directAccountId}
+                    onChange={(e) => setDirectAccountId(e.target.value)}
+                    className="w-full h-10 px-3 rounded-xl border border-black/10 text-xs bg-white"
+                  >
+                    <option value="">Auto-select active account</option>
+                    {channelAccounts.map((a) => (
+                      <option key={a.id} value={a.id}>
+                        {a.identifier}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
+              {channel === 'GMAIL' && (
+                <input
+                  type="text"
+                  value={directSubject}
+                  onChange={(e) => setDirectSubject(e.target.value)}
+                  placeholder="Email subject..."
+                  className="w-full h-10 px-3.5 rounded-xl border border-black/10 text-xs outline-none focus:border-[#5B5CE6]"
+                />
+              )}
+
+              <textarea
+                rows={5}
+                value={directBody}
+                onChange={(e) => setDirectBody(e.target.value)}
+                placeholder={`Write your ${channel === 'GMAIL' ? 'email' : 'WhatsApp'} message...`}
+                className="w-full p-3.5 rounded-xl border border-black/10 text-xs outline-none focus:border-[#5B5CE6]"
               />
-              <select
-                value={directLeadId}
-                onChange={(e) => setDirectLeadId(e.target.value)}
-                className="w-full h-10 px-3 rounded-xl border border-black/10 text-xs bg-white"
-              >
-                <option value="">Select lead...</option>
-                {leads
-                  .filter((l) => {
-                    if (channel === 'GMAIL' ? !l.emailPrimary : !l.phoneE164) return false;
-                    const q = directLeadQuery.trim().toLowerCase();
-                    if (!q) return true;
-                    return (
-                      l.businessName.toLowerCase().includes(q) ||
-                      l.emailPrimary.toLowerCase().includes(q) ||
-                      l.phoneE164.toLowerCase().includes(q) ||
-                      l.city.toLowerCase().includes(q)
-                    );
-                  })
-                  .slice(0, 100)
-                  .map((l) => (
-                    <option key={l.id} value={l.id}>
-                      {l.businessName} ({channel === 'GMAIL' ? l.emailPrimary : l.phoneE164})
-                    </option>
+
+              <div className="flex items-center justify-between">
+                <button
+                  onClick={() => void handleAiDraftDirect()}
+                  disabled={draftingAi || !directLeadId}
+                  className="px-4 py-2 rounded-xl border border-black/10 text-xs font-semibold text-[#5B5CE6] hover:bg-[#5B5CE6]/5 disabled:opacity-40 cursor-pointer flex items-center gap-1.5"
+                >
+                  <Sparkles className="w-3.5 h-3.5" />
+                  {draftingAi ? 'Drafting...' : 'AI Draft for Lead'}
+                </button>
+
+                <button
+                  onClick={() => void handleDirectSend()}
+                  disabled={sendingDirect || !directLeadId || !directBody.trim()}
+                  className="px-5 py-2.5 rounded-xl bg-[#18181B] text-white text-xs font-semibold hover:bg-zinc-800 disabled:opacity-40 cursor-pointer flex items-center gap-1.5"
+                >
+                  <Send className="w-3.5 h-3.5" />
+                  {sendingDirect ? 'Sending...' : 'Send Now'}
+                </button>
+              </div>
+            </section>
+            <aside aria-label="Recent direct sends" className="min-w-0 rounded-[22px] border border-black/[0.06] bg-white p-5">
+              <h3 className="flex items-center gap-2 text-base font-bold text-[#18181B]">
+                <Activity className="h-4 w-4 text-[#5B5CE6]" />
+                Recent activity
+              </h3>
+              {directActivity.length === 0 ? (
+                <p className="mt-4 rounded-xl bg-[#F5F5F7] p-4 text-sm text-zinc-600">No direct sends yet.</p>
+              ) : (
+                <ul className="mt-3 max-h-96 divide-y divide-zinc-100 overflow-y-auto">
+                  {directActivity.map((log) => (
+                    <li key={log.id} className="flex items-start justify-between gap-2 py-3 text-xs">
+                      <div className="min-w-0">
+                        <p className="truncate font-semibold text-[#18181B]">{log.leadName || log.recipientIdentifier}</p>
+                        <p className="mt-1 truncate text-zinc-500">{log.subject || log.recipientIdentifier}</p>
+                      </div>
+                      <span className="shrink-0 rounded-lg bg-[#F5F5F7] px-2 py-1 font-medium text-zinc-700">
+                        {log.status === 'SKIPPED_EXCLUDED' ? 'Skipped' : log.status.toLowerCase().replace(/^./, (letter) => letter.toUpperCase())}
+                      </span>
+                    </li>
                   ))}
-              </select>
-            </div>
-
-            <div>
-              <label className="block text-xs font-semibold text-zinc-600 mb-1">Sender Account</label>
-              <select
-                value={directAccountId}
-                onChange={(e) => setDirectAccountId(e.target.value)}
-                className="w-full h-10 px-3 rounded-xl border border-black/10 text-xs bg-white"
-              >
-                <option value="">Auto-select active account</option>
-                {channelAccounts.map((a) => (
-                  <option key={a.id} value={a.id}>
-                    {a.identifier}
-                  </option>
-                ))}
-              </select>
-            </div>
-          </div>
-
-          {channel === 'GMAIL' && (
-            <input
-              type="text"
-              value={directSubject}
-              onChange={(e) => setDirectSubject(e.target.value)}
-              placeholder="Email subject..."
-              className="w-full h-10 px-3.5 rounded-xl border border-black/10 text-xs outline-none focus:border-[#5B5CE6]"
-            />
-          )}
-
-          <textarea
-            rows={5}
-            value={directBody}
-            onChange={(e) => setDirectBody(e.target.value)}
-            placeholder={`Write your ${channel === 'GMAIL' ? 'email' : 'WhatsApp'} message...`}
-            className="w-full p-3.5 rounded-xl border border-black/10 text-xs outline-none focus:border-[#5B5CE6]"
-          />
-
-          <div className="flex items-center justify-between">
-            <button
-              onClick={() => void handleAiDraftDirect()}
-              disabled={draftingAi || !directLeadId}
-              className="px-4 py-2 rounded-xl border border-black/10 text-xs font-semibold text-[#5B5CE6] hover:bg-[#5B5CE6]/5 disabled:opacity-40 cursor-pointer flex items-center gap-1.5"
-            >
-              <Sparkles className="w-3.5 h-3.5" />
-              {draftingAi ? 'Drafting...' : 'AI Draft for Lead'}
-            </button>
-
-            <button
-              onClick={() => void handleDirectSend()}
-              disabled={sendingDirect || !directLeadId || !directBody.trim()}
-              className="px-5 py-2.5 rounded-xl bg-[#18181B] text-white text-xs font-semibold hover:bg-zinc-800 disabled:opacity-40 cursor-pointer flex items-center gap-1.5"
-            >
-              <Send className="w-3.5 h-3.5" />
-              {sendingDirect ? 'Sending...' : 'Send Now'}
-            </button>
+                </ul>
+              )}
+            </aside>
           </div>
         </div>
       )}
