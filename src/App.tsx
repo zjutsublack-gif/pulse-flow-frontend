@@ -1,3 +1,4 @@
+import { WorkspaceMigrationPage } from "./pages/WorkspaceMigrationPage";
 import { LegalPage } from './pages/LegalPage';
 import { LegalFooter } from './components/LegalFooter';
 import { useState } from 'react';
@@ -152,6 +153,7 @@ function WorkspaceApp() {
 
 export default function App() {
   const path = window.location.pathname.replace(/\/$/, '');
+  if (path === "/workspace-migration") return <WorkspaceMigrationPage />;
   if (path === '/privacy') return <LegalPage document="privacy" />;
   if (path === '/terms') return <LegalPage document="terms" />;
 
