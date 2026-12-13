@@ -180,7 +180,7 @@ function GmailConnectionResult() {
 
 export default function App() {
   const path = window.location.pathname.replace(/\/$/, '');
-  if (path === "/workspace-migration") return <Suspense fallback={<LoadingView />}><WorkspaceMigrationPage /></Suspense>;
+  if (path === "/workspace-migration") return <ErrorBoundary><Suspense fallback={<LoadingView />}><WorkspaceMigrationPage /></Suspense></ErrorBoundary>;
   if (path === '/gmail-connect-result') return <GmailConnectionResult />;
   if (path === '/privacy') return <LegalPage document="privacy" />;
   if (path === '/terms') return <LegalPage document="terms" />;

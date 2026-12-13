@@ -1,4 +1,5 @@
 import React from 'react';
+import { isChunkLoadError, recoverUpdatedDeployment } from '../lib/deploymentRecovery';
 
 interface Props {
   children: React.ReactNode;
@@ -22,9 +23,16 @@ export class ErrorBoundary extends React.Component<Props, State> {
     };
   }
 
+  componentDidCatch(error: Error) {
+    if (isChunkLoadError(error)) void recoverUpdatedDeployment();
+  }
+
   render() {
     if (this.state.hasError) {
-      let friendly = this.state.errorMessage;
+      const loadingFailed = isChunkLoadError(this.state.errorMessage);
+      let friendly = loadingFailed
+        ? 'This screen could not load. Reload Pulse Flow to try the latest version.'
+        : this.state.errorMessage;
       try {
         const parsed = JSON.parse(this.state.errorMessage);
         if (parsed?.error) {
