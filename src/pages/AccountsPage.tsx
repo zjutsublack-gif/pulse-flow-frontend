@@ -245,8 +245,19 @@ export function AccountsPage() {
             <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-5">
               {waAccounts.map((acc) => {
                 const live = waSessions[acc.sessionId];
+                // The live worker is the source of truth. A saved "CONNECTED" row must never
+                // claim a session is up when the server has no connected socket for it.
                 const effectiveStatus =
-                  live?.status === 'CONNECTED' ? 'CONNECTED' : live?.status === 'QR_REQUIRED' ? 'QR_REQUIRED' : acc.status;
+                  live?.status === 'CONNECTED'
+                    ? 'CONNECTED'
+                    : live?.status === 'QR_REQUIRED'
+                      ? 'QR_REQUIRED'
+                      : live
+                        ? 'DISCONNECTED'
+                        : acc.status === 'CONNECTED'
+                          ? 'OFFLINE'
+                          : acc.status;
+                const needsRescan = effectiveStatus !== 'CONNECTED';
                 const pct = Math.min(100, Math.round((acc.sentToday / Math.max(1, acc.dailyLimit)) * 100));
 
                 return (
@@ -263,7 +274,11 @@ export function AccountsPage() {
                             }`}
                           />
                           <span className="text-xs font-semibold text-zinc-500">
-                            {effectiveStatus === 'CONNECTED' ? 'Connected' : effectiveStatus.replace('_', ' ')}
+                            {effectiveStatus === 'CONNECTED'
+                              ? 'Connected'
+                              : effectiveStatus === 'OFFLINE'
+                                ? 'Session offline'
+                                : effectiveStatus.replace('_', ' ')}
                           </span>
                         </div>
                         <h3 className="mt-1 text-base font-bold text-[#18181B] truncate">
@@ -287,15 +302,49 @@ export function AccountsPage() {
                     <div>
                       <div className="flex justify-between text-xs mb-1.5 tabular-nums">
                         <span className="text-zinc-500">Daily Quota</span>
-                        <span className="font-semibold text-[#18181B]">
-                          {acc.sentToday} / {acc.dailyLimit} sent
-                        </span>
+                        <div className="flex items-center gap-1.5">
+                          <span className="font-semibold text-[#18181B]">{acc.sentToday} /</span>
+                          <input
+                            type="number"
+                            min={1}
+                            max={1000}
+                            aria-label={`Daily message limit for ${live?.phoneNumber || acc.identifier}`}
+                            defaultValue={acc.dailyLimit}
+                            onBlur={(e) => {
+                              const val = Math.max(1, Math.min(1000, Number(e.target.value) || 45));
+                              e.target.value = String(val);
+                              if (val !== acc.dailyLimit) {
+                                void updateSenderDailyLimit(acc.id, val);
+                              }
+                            }}
+                            className="w-16 px-1.5 py-0.5 rounded-md border border-black/10 text-xs font-semibold text-right tabular-nums outline-none focus:border-emerald-500"
+                          />
+                          <span className="text-[11px] font-medium text-zinc-500">sent</span>
+                        </div>
                       </div>
                       <div className="h-2 rounded-full bg-zinc-100 overflow-hidden">
                         <div
                           className="h-full bg-emerald-500 transition-all"
                           style={{ width: `${pct}%` }}
                         />
+                      </div>
+                      <div className="mt-2 flex flex-wrap gap-1.5">
+                        {[20, 45, 80, 120].map((limit) => (
+                          <button
+                            key={limit}
+                            type="button"
+                            onClick={() => {
+                              if (limit !== acc.dailyLimit) void updateSenderDailyLimit(acc.id, limit);
+                            }}
+                            className={`rounded-lg px-2 py-1 text-[11px] font-semibold cursor-pointer ${
+                              acc.dailyLimit === limit
+                                ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                                : 'border border-black/10 text-zinc-600 hover:bg-zinc-50'
+                            }`}
+                          >
+                            {limit}/day
+                          </button>
+                        ))}
                       </div>
                     </div>
 
@@ -306,7 +355,11 @@ export function AccountsPage() {
                           className="px-3 py-1.5 rounded-xl border border-black/10 text-xs font-medium hover:bg-zinc-50 cursor-pointer inline-flex items-center gap-1"
                         >
                           <QrCode className="w-3.5 h-3.5" />
-                          {effectiveStatus === 'CONNECTED' ? 'Show Session' : 'Scan QR'}
+                          {effectiveStatus === 'CONNECTED'
+                            ? 'Show Session'
+                            : needsRescan
+                              ? 'Reconnect / Scan QR'
+                              : 'Scan QR'}
                         </button>
                         {effectiveStatus === 'CONNECTED' && (
                           <button
