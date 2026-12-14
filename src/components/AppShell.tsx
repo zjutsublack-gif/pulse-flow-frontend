@@ -17,6 +17,7 @@ import {
   LogOut,
   X,
   PanelLeft,
+  ShieldCheck,
 } from 'lucide-react';
 import type { NavPage } from '../types/index.ts';
 import { useWorkspace } from '../context/WorkspaceContext.tsx';
@@ -43,6 +44,12 @@ const NAV_ITEMS: Array<{ id: NavPage; label: string; icon: React.ComponentType<{
   { id: 'settings', label: 'Settings', icon: Settings },
 ];
 
+const ADMIN_NAV_ITEM: { id: NavPage; label: string; icon: React.ComponentType<{ className?: string }> } = {
+  id: 'admin',
+  label: 'Admin',
+  icon: ShieldCheck,
+};
+
 export function AppShell({
   activePage,
   onNavigate,
@@ -51,9 +58,14 @@ export function AppShell({
   onGlobalSearchChange,
   children,
 }: AppShellProps) {
-  const { user, campaigns, conversations, leads, toasts, dismissToast, handleSignOut } = useWorkspace();
+  const { user, campaigns, conversations, leads, toasts, dismissToast, handleSignOut, isAdmin } = useWorkspace();
   const [sidebarExpanded, setSidebarExpanded] = useState(false);
   const [showUserMenu, setShowUserMenu] = useState(false);
+
+  const navItems = useMemo(
+    () => (isAdmin ? [...NAV_ITEMS, ADMIN_NAV_ITEM] : NAV_ITEMS),
+    [isAdmin]
+  );
 
   const liveCampaignsCount = useMemo(
     () => campaigns.filter((c) => c.status === 'LIVE').length,
@@ -129,7 +141,7 @@ export function AppShell({
 
           {/* Navigation Icons Stack */}
           <nav className={`flex flex-col gap-1.5 ${sidebarExpanded ? 'w-full' : 'items-center'}`}>
-            {NAV_ITEMS.map((item) => {
+            {navItems.map((item) => {
               const Icon = item.icon;
               const isActive = activePage === item.id;
               const showUnread = item.id === 'inbox' && unreadInboxCount > 0;
@@ -237,7 +249,7 @@ export function AppShell({
         <header className="h-16 bg-white/80 backdrop-blur-md border-b border-black/[0.06] px-4 md:px-7 flex items-center justify-between gap-4 sticky top-0 z-20">
           <div className="flex items-center gap-3 min-w-0">
             <h1 className="text-base md:text-lg font-bold tracking-tight text-[#18181B] whitespace-nowrap">
-              {NAV_ITEMS.find((n) => n.id === activePage)?.label || 'Dashboard'}
+              {navItems.find((n) => n.id === activePage)?.label || 'Dashboard'}
             </h1>
             {liveCampaignsCount > 0 && (
               <button
@@ -318,7 +330,7 @@ export function AppShell({
 
       {/* Mobile Bottom Navigation */}
       <nav className="md:hidden fixed bottom-0 left-0 right-0 bg-white border-t border-black/10 flex items-center justify-around px-2 py-2 z-40">
-        {NAV_ITEMS.slice(0, 6).map((item) => {
+        {navItems.slice(0, 6).map((item) => {
           const Icon = item.icon;
           const isActive = activePage === item.id;
           return (
