@@ -64,6 +64,7 @@ export function CampaignsPage({ onNavigate, onOpenCsvModal }: CampaignsPageProps
   );
   const [emailsPerHour, setEmailsPerHour] = useState(25);
   const [customDelay, setCustomDelay] = useState<number | null>(null);
+  const [sendLimitInput, setSendLimitInput] = useState<string>('');
   const [schedulePage, setSchedulePage] = useState(1);
   const [deletingCampaign, setDeletingCampaign] = useState<string | null>(null);
   const [launching, setLaunching] = useState(false);
@@ -161,7 +162,12 @@ export function CampaignsPage({ onNavigate, onOpenCsvModal }: CampaignsPageProps
 
   const automaticDelay = automaticCampaignDelaySeconds(emailsPerHour, effectiveAccountIds.length);
   const effectiveDelay = Math.max(automaticDelay, customDelay ?? 0);
-  const cycleHours = campaignCycleHours(audienceStats.eligible.length, effectiveAccountIds.length, emailsPerHour, effectiveDelay);
+  // A campaign can be capped below the whole audience, e.g. 1000 imported leads but only 560 sends.
+  const requestedSendCount = Number.parseInt(sendLimitInput, 10);
+  const sendCount = Number.isFinite(requestedSendCount) && requestedSendCount > 0
+    ? Math.min(audienceStats.eligible.length, requestedSendCount)
+    : audienceStats.eligible.length;
+  const cycleHours = campaignCycleHours(sendCount, effectiveAccountIds.length, emailsPerHour, effectiveDelay);
   const pageSize = 10;
   const pageCount = Math.max(1, Math.ceil(channelCampaigns.length / pageSize));
   const currentPage = Math.min(schedulePage, pageCount);
@@ -207,6 +213,8 @@ export function CampaignsPage({ onNavigate, onOpenCsvModal }: CampaignsPageProps
         emailsPerHour,
         delayMinSec: customDelay ?? 0,
         delayMaxSec: customDelay ?? 0,
+        audienceSize: audienceStats.totalMatched,
+        sendLimit: sendCount,
         eligibleLeads: audienceStats.eligible,
         excludedCount: audienceStats.excludedCount,
       });
@@ -604,10 +612,46 @@ export function CampaignsPage({ onNavigate, onOpenCsvModal }: CampaignsPageProps
               <section className="space-y-5 rounded-[22px] border border-black/[0.06] bg-white p-5">
                 <h3 className="flex items-center gap-2 text-base font-bold text-[#18181B]">
                   <Gauge className="h-4 w-4 text-[#5B5CE6]" />
-                  Velocity limits
+                  Send volume &amp; velocity
                 </h3>
 
                 <div className="space-y-5">
+                  <div>
+                    <div className="mb-2 flex items-baseline justify-between gap-2">
+                      <label htmlFor="campaign-send-count" className="text-xs font-semibold text-zinc-600">
+                        How many contacts to send
+                      </label>
+                      <span className="text-[11px] tabular-nums text-zinc-500">
+                        of {audienceStats.eligible.length.toLocaleString()} eligible
+                      </span>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <input
+                        id="campaign-send-count"
+                        type="number"
+                        min={1}
+                        max={audienceStats.eligible.length}
+                        inputMode="numeric"
+                        placeholder={String(audienceStats.eligible.length)}
+                        value={sendLimitInput}
+                        onChange={(e) => setSendLimitInput(e.target.value.replace(/[^\d]/g, ''))}
+                        className="h-10 w-full rounded-xl border border-black/10 px-3 text-sm tabular-nums outline-none focus:border-[#5B5CE6]"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setSendLimitInput(String(audienceStats.eligible.length))}
+                        className="h-10 shrink-0 rounded-xl border border-black/10 px-3 text-xs font-semibold text-zinc-700 hover:bg-zinc-50"
+                      >
+                        All
+                      </button>
+                    </div>
+                    <p className="mt-1 text-xs text-zinc-500">
+                      The server stops this campaign automatically at{' '}
+                      <strong className="text-[#18181B]">{sendCount.toLocaleString()}</strong> delivered contacts,
+                      even when the audience is larger.
+                    </p>
+                  </div>
+
                   <div>
                     <div className="flex justify-between text-xs font-semibold mb-2">
                       <span className="text-zinc-600">
@@ -666,9 +710,10 @@ export function CampaignsPage({ onNavigate, onOpenCsvModal }: CampaignsPageProps
                   </div>
                 </dl>
 
-                {channel === 'GMAIL' && (
-                  <p className="text-xs text-zinc-600">Gmail campaigns run on the server after launch. Connect each Gmail sender in Accounts.</p>
-                )}
+                <p className="text-xs text-zinc-600">
+                  {channel === 'GMAIL' ? 'Gmail' : 'WhatsApp'} campaigns run on the server after launch, so closing this
+                  tab does not stop them. Keep each sender connected in Accounts.
+                </p>
                 <div className="p-4 rounded-2xl bg-[#F8F9FB] text-xs text-zinc-600">
                   Rotating across{' '}
                   <strong className="text-[#18181B]">{effectiveAccountIds.length}</strong> active{' '}
@@ -789,7 +834,7 @@ export function CampaignsPage({ onNavigate, onOpenCsvModal }: CampaignsPageProps
                     <div className="flex justify-between text-xs mb-1.5 tabular-nums">
                       <span className="text-zinc-500">Delivery Progress</span>
                       <span className="font-semibold text-[#18181B]">
-                        {camp.sentCount} / {camp.totalEligible} ({pct}%)
+                        {camp.sentCount} / {camp.sendLimit ?? camp.totalEligible} ({pct}%)
                       </span>
                     </div>
                     <div className="h-2 rounded-full bg-zinc-100 overflow-hidden">
@@ -798,6 +843,10 @@ export function CampaignsPage({ onNavigate, onOpenCsvModal }: CampaignsPageProps
                         style={{ width: `${pct}%` }}
                       />
                     </div>
+                    <p className="mt-1.5 text-[11px] text-zinc-500">
+                      Server stops at {camp.sendLimit ?? camp.totalEligible} of{' '}
+                      {camp.totalAudience ?? camp.totalEligible} matched contacts.
+                    </p>
                   </div>
                 </div>
               );
