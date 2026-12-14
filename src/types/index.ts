@@ -109,8 +109,14 @@ export interface Campaign {
   bodyTemplate: string;
   followUpTemplate: string;
   emailsPerHour: number;
+  /** Optional override used by WhatsApp campaigns. */
+  messagesPerHour?: number;
   delayMinSec: number;
   delayMaxSec: number;
+  /** Contacts matched before exclusion. */
+  totalAudience?: number;
+  /** Hard stop for this run: how many contacts it may deliver to. */
+  sendLimit?: number;
   totalEligible: number;
   sentCount: number;
   excludedCount: number;
