@@ -8,7 +8,8 @@ export type NavPage =
   | 'campaigns'
   | 'automations'
   | 'inbox'
-  | 'settings';
+  | 'settings'
+  | 'admin';
 
 export type PipelineState =
   | 'NEW_LEAD'
