@@ -4,7 +4,11 @@ import React, { createContext, useCallback, useContext, useEffect, useMemo, useR
 import type { User } from 'firebase/auth';
 import {
   auth,
+  authErrorMessage,
   onAuthStateChanged,
+  registerWorkspaceWithEmail,
+  sendWorkspacePasswordReset,
+  signInWorkspaceWithEmail,
   signInWorkspaceWithGoogle,
   signOutWorkspace,
   testFirestoreConnection,
@@ -85,6 +89,10 @@ interface WorkspaceContextValue {
   notify: (text: string, type?: 'success' | 'error' | 'info') => void;
   dismissToast: (id: string) => void;
   handleSignIn: () => Promise<void>;
+  handleEmailSignIn: (email: string, password: string) => Promise<void>;
+  handleEmailSignUp: (email: string, password: string, displayName: string) => Promise<void>;
+  handlePasswordReset: (email: string) => Promise<void>;
+  isAdmin: boolean;
   handleSignOut: () => Promise<void>;
   refreshWorkspace: () => Promise<void>;
   saveSettings: (patch: Partial<WorkspaceSettings>) => Promise<void>;
@@ -147,6 +155,7 @@ function sentOnCurrentDay(account: SenderAccount): number {
 export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
   const [user, setUser] = useState<User | null>(null);
   const [authReady, setAuthReady] = useState(false);
+  const [isAdmin, setIsAdmin] = useState(false);
   const [loadingData, setLoadingData] = useState(false);
   const [leadsSyncing, setLeadsSyncing] = useState(false);
 
@@ -457,6 +466,25 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
     };
   }, [notify, syncCacheForList, user]);
 
+  useEffect(() => {
+    if (!user) {
+      setIsAdmin(false);
+      return;
+    }
+    let disposed = false;
+    void apiFetch('/api/admin/me')
+      .then((response) => (response.ok ? response.json() : { isAdmin: false }))
+      .then((payload: { isAdmin?: boolean }) => {
+        if (!disposed) setIsAdmin(Boolean(payload.isAdmin));
+      })
+      .catch(() => {
+        if (!disposed) setIsAdmin(false);
+      });
+    return () => {
+      disposed = true;
+    };
+  }, [user]);
+
   const handleSignIn = useCallback(async () => {
     if (signInInProgress.current) return;
     signInInProgress.current = true;
@@ -464,12 +492,50 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
       const signedInUser = await signInWorkspaceWithGoogle();
       notify(`Signed in as ${signedInUser.email}`, 'success');
     } catch (err) {
-      notify(err instanceof Error ? err.message : 'Google sign-in failed', 'error');
+      notify(authErrorMessage(err), 'error');
     } finally {
       if (auth.currentUser) await refreshWorkspace();
       signInInProgress.current = false;
     }
   }, [notify, refreshWorkspace]);
+
+  const handleEmailSignIn = useCallback(
+    async (email: string, password: string) => {
+      if (signInInProgress.current) return;
+      signInInProgress.current = true;
+      try {
+        const signedInUser = await signInWorkspaceWithEmail(email, password);
+        notify(`Signed in as ${signedInUser.email}`, 'success');
+        await refreshWorkspace();
+      } finally {
+        signInInProgress.current = false;
+      }
+    },
+    [notify, refreshWorkspace]
+  );
+
+  const handleEmailSignUp = useCallback(
+    async (email: string, password: string, displayName: string) => {
+      if (signInInProgress.current) return;
+      signInInProgress.current = true;
+      try {
+        const created = await registerWorkspaceWithEmail(email, password, displayName);
+        notify(`Account created for ${created.email}`, 'success');
+        await refreshWorkspace();
+      } finally {
+        signInInProgress.current = false;
+      }
+    },
+    [notify, refreshWorkspace]
+  );
+
+  const handlePasswordReset = useCallback(
+    async (email: string) => {
+      await sendWorkspacePasswordReset(email);
+      notify(`Password reset link sent to ${email.trim()}`, 'success');
+    },
+    [notify]
+  );
 
   const handleSignOut = useCallback(async () => {
     refreshVersion.current++;
@@ -1156,6 +1222,10 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
     notify,
     dismissToast,
     handleSignIn,
+    handleEmailSignIn,
+    handleEmailSignUp,
+    handlePasswordReset,
+    isAdmin,
     handleSignOut,
     refreshWorkspace,
     saveSettings,
