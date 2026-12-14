@@ -119,6 +119,10 @@ interface WorkspaceContextValue {
     emailsPerHour: number;
     delayMinSec: number;
     delayMaxSec: number;
+    /** Contacts matched before exclusion, shown on the campaign card. */
+    audienceSize?: number;
+    /** Hard stop: how many contacts this campaign may send to. */
+    sendLimit?: number;
     eligibleLeads: Lead[];
     excludedCount: number;
   }) => Promise<Campaign>;
@@ -679,7 +683,6 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
             sessionId: account.sessionId,
             toPhoneE164: recipientIdentifier,
             text: body,
-            campaignId: usesPostgres ? campaignId || undefined : undefined,
           }),
         });
         const data = await res.json();
@@ -824,140 +827,43 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
         notify(`Campaign "${campaign.name}" is queued on the server`, 'success');
         return campaign;
       }
-      const created = await createCampaign(user.uid, {
-        name: input.name,
-        channel: input.channel,
-        status: 'LIVE',
-        targetListId: input.targetListId,
-        targetTag: input.targetTag,
-        selectedAccountIds: input.selectedAccountIds,
-        subjectTemplate: input.subjectTemplate,
-        bodyTemplate: input.bodyTemplate,
-        followUpTemplate: input.followUpTemplate,
-        emailsPerHour: input.emailsPerHour,
-        delayMinSec: input.delayMinSec,
-        delayMaxSec: input.delayMaxSec,
-        totalEligible: input.eligibleLeads.length,
-        sentCount: 0,
-        excludedCount: input.excludedCount,
-        replyCount: 0,
-        interestedCount: 0,
-      });
-
-      setCampaigns((prev) => [created, ...prev]);
-      notify(`Campaign "${created.name}" launched live`, 'success');
-
-      const queue = [...input.eligibleLeads];
-      const interval = hourlyIntervalMs(input.emailsPerHour);
-      let sentSoFar = 0;
-      const run = {
-        paused: false,
-        processing: false,
-        schedule(delay: number) {
-          if (run.paused || run.processing || campaignRunsRef.current.get(created.id) !== run) return;
-          const existing = activeCampaignWorkersRef.current.get(created.id);
-          if (existing !== undefined) clearTimeout(existing);
-          const timer = setTimeout(() => {
-            activeCampaignWorkersRef.current.delete(created.id);
-            void processNext();
-          }, delay);
-          activeCampaignWorkersRef.current.set(created.id, timer);
-        },
-      };
-
-      const saveStatus = async (status: Campaign['status']) => {
-        await updateCampaign(created.id, { status, sentCount: sentSoFar });
-        setCampaigns((prev) => prev.map((c) => c.id === created.id ? { ...c, status, sentCount: sentSoFar } : c));
-      };
-
-      const processNext = async () => {
-        if (run.paused || run.processing || campaignRunsRef.current.get(created.id) !== run) return;
-        if (!queue.length) {
-          try {
-            await saveStatus('COMPLETED');
-            campaignRunsRef.current.delete(created.id);
-          } catch {
-            notify('Could not save campaign completion.', 'error');
-          }
-          return;
-        }
-        const pool = senderAccountsRef.current.filter((a) =>
-          a.channel === input.channel && a.isActive && sentOnCurrentDay(a) < a.dailyLimit &&
-          (!input.selectedAccountIds.length || input.selectedAccountIds.includes(a.id)) &&
-          a.status === 'CONNECTED'
-        );
-        if (!pool.length) {
-          run.paused = true;
-          notify('Campaign paused. Connect an eligible sender with remaining daily capacity.', 'error');
-          await saveStatus('PAUSED').catch(() => undefined);
-          return;
-        }
-
-        const now = Date.now();
-        const availableAt = (a: SenderAccount) => Math.max(
-          whatsappAccountReadyAt.current.get(a.id) || 0,
-          (Date.parse(a.lastSentAt) || 0) + interval,
-        );
-        const idle = pool.filter((a) => !busyCampaignAccountsRef.current.has(a.id));
-        const ready = idle.filter((a) => availableAt(a) <= now);
-        if (!ready.length) {
-          run.schedule(idle.length ? Math.max(10, Math.min(...idle.map(availableAt)) - now) : 250);
-          return;
-        }
-
-        const lead = leadsRef.current.find((item) => item.id === queue[0].id) || queue[0];
-        const stickyId = lead.stickyWhatsappAccountId;
-        const sticky = settings?.stickySenderEnabled ? ready.find((a) => a.id === stickyId) : undefined;
-        const account = sticky || (settings?.rotationStrategy === 'LEAST_USED'
-          ? [...ready].sort((a, b) => sentOnCurrentDay(a) - sentOnCurrentDay(b))[0]
-          : ready[rotationIndexRef.current[input.channel]++ % ready.length]);
-        run.processing = true;
-        busyCampaignAccountsRef.current.add(account.id);
-        whatsappAccountReadyAt.current.set(account.id, now + interval);
-        queue.shift();
-        try {
-          const result = await sendDirectMessage({
-            lead,
-            channel: input.channel,
-            account,
-            subject: renderTemplateForLead(input.subjectTemplate, lead),
+      const response = await apiFetch('/api/whatsapp/campaigns', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          name: input.name,
+          targetListId: input.targetListId,
+          targetTag: input.targetTag,
+          selectedAccountIds: input.selectedAccountIds,
+          subjectTemplate: input.subjectTemplate,
+          bodyTemplate: input.bodyTemplate,
+          followUpTemplate: input.followUpTemplate,
+          messagesPerHour: input.emailsPerHour,
+          delayMinSec: input.delayMinSec,
+          delayMaxSec: input.delayMaxSec,
+          totalAudience: input.audienceSize,
+          sendLimit: input.sendLimit,
+          excludedCount: input.excludedCount,
+          jobs: input.eligibleLeads.map((lead) => ({
+            leadId: lead.id,
             body: renderTemplateForLead(input.bodyTemplate, lead),
-            campaignId: created.id,
-          });
-          if (!result.ok && !result.skipped) {
-            queue.unshift(lead);
-            throw new Error(result.error || 'Message could not be sent');
-          }
-          if (result.ok) {
-            sentSoFar++;
-            await updateCampaign(created.id, { sentCount: sentSoFar });
-            setCampaigns((prev) => prev.map((c) => c.id === created.id ? { ...c, sentCount: sentSoFar } : c));
-          }
-        } catch (error) {
-          if (campaignRunsRef.current.get(created.id) === run) {
-            run.paused = true;
-            notify(`Campaign paused. ${error instanceof Error ? error.message : 'Send failed'}`, 'error');
-            await saveStatus('PAUSED').catch(() => undefined);
-          }
-        } finally {
-          run.processing = false;
-          busyCampaignAccountsRef.current.delete(account.id);
-        }
-
-        const delay = Math.max(Math.ceil(interval / pool.length), input.delayMinSec * 1000);
-        run.schedule(queue.length ? Math.max(0, now + delay - Date.now()) : 0);
-      };
-
-      campaignRunsRef.current.set(created.id, run);
-      run.schedule(0);
-      return created;
+          })),
+        }),
+      });
+      const queued = await response.json();
+      if (!response.ok) throw new Error(queued.error || 'WhatsApp campaign could not be queued');
+      const campaign = queued as Campaign;
+      setCampaigns((prev) => [campaign, ...prev]);
+      notify(`Campaign "${campaign.name}" is queued on the server`, 'success');
+      return campaign;
     },
-    [notify, sendDirectMessage, settings?.rotationStrategy, settings?.stickySenderEnabled, user]
+    [notify, user]
   );
 
   const setBackendCampaignStatus = useCallback(async (campaign: Campaign, status: Campaign['status']) => {
     try {
-      const response = await apiFetch(`/api/gmail/campaigns/${encodeURIComponent(campaign.id)}/status`, {
+      const endpoint = campaign.channel === 'WHATSAPP' ? 'whatsapp' : 'gmail';
+      const response = await apiFetch(`/api/${endpoint}/campaigns/${encodeURIComponent(campaign.id)}/status`, {
         method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ status }),
       });
       const result = await response.json();
@@ -976,8 +882,15 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
       if (running || document.visibilityState !== 'visible') return;
       running = true;
       try {
-        const records = await listCampaigns(user.uid);
-        const backend = records.filter((row) => row.execution === 'BACKEND' && !deletedCampaignIds.current.has(row.id));
+        const [records, serverQueue] = await Promise.all([
+          listCampaigns(user.uid),
+          apiFetch('/api/campaigns')
+            .then((response) => (response.ok ? response.json() : { campaigns: [] }))
+            .then((payload) => (payload.campaigns || []) as Campaign[])
+            .catch(() => [] as Campaign[]),
+        ]);
+        const backend = [...records, ...serverQueue]
+          .filter((row) => row.execution === 'BACKEND' && !deletedCampaignIds.current.has(row.id));
         if (!disposed && backend.length) {
           setCampaigns((prev) => {
             const received = new Set(backend.map((row) => row.id));
