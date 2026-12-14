@@ -1,4 +1,3 @@
-import { hourlyIntervalMs } from '../lib/campaignPacing';
 import { usesPostgres } from "../lib/workspaceStorage";
 import { apiFetch, backendUrl } from '../lib/backend';
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
@@ -889,8 +888,14 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
             .then((payload) => (payload.campaigns || []) as Campaign[])
             .catch(() => [] as Campaign[]),
         ]);
-        const backend = [...records, ...serverQueue]
-          .filter((row) => row.execution === 'BACKEND' && !deletedCampaignIds.current.has(row.id));
+        // The workspace store and the server queue can both return the same campaign
+        // (Postgres mode reads the same rows), so merge by id instead of concatenating.
+        const merged = new Map<string, Campaign>();
+        for (const row of [...records, ...serverQueue]) {
+          if (row.execution !== 'BACKEND' || deletedCampaignIds.current.has(row.id)) continue;
+          merged.set(row.id, row);
+        }
+        const backend = [...merged.values()];
         if (!disposed && backend.length) {
           setCampaigns((prev) => {
             const received = new Set(backend.map((row) => row.id));
