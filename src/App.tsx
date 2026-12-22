@@ -56,10 +56,12 @@ function WorkspaceApp() {
 
   const navigate = (page: NavPage) => {
     if (page === activePage) return;
-    const transition = (document as Document & {
+    const viewTransitionDocument = document as Document & {
       startViewTransition?: (update: () => void) => void;
-    }).startViewTransition;
-    if (transition) transition(() => setActivePage(page));
+    };
+    if (viewTransitionDocument.startViewTransition) {
+      viewTransitionDocument.startViewTransition(() => setActivePage(page));
+    }
     else setActivePage(page);
   };
 
