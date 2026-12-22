@@ -146,7 +146,7 @@ export function DashboardPage({ onNavigate, onOpenCsvModal }: DashboardPageProps
   return (
     <div className="space-y-5">
       {/* Top Row: Asymmetric Hero Bento Grid matching reference screenshot */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-stretch">
+      <div className="ui-stagger grid grid-cols-1 lg:grid-cols-12 gap-5 items-stretch">
         {/* Left Dark Card: Sales Funnel */}
         <div className="ui-card lg:col-span-8 relative overflow-hidden rounded-[26px] bg-[#18181B] text-white p-6 flex flex-col justify-between min-h-[300px]">
           {/* Subtle coral-to-violet ambient corner glow */}
@@ -312,7 +312,7 @@ export function DashboardPage({ onNavigate, onOpenCsvModal }: DashboardPageProps
       </div>
 
       {/* Middle Row: 3 Clean Light KPI Cards */}
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
+      <div className="ui-stagger grid grid-cols-1 md:grid-cols-3 gap-5">
         <div className="bg-white rounded-[22px] border border-black/[0.06] p-6 flex flex-col justify-between">
           <div className="flex items-center justify-between">
             <p className="text-xs font-medium text-zinc-500">New Leads Ready</p>
@@ -374,7 +374,7 @@ export function DashboardPage({ onNavigate, onOpenCsvModal }: DashboardPageProps
       </div>
 
       {/* Bottom Row: 3 Analytical & Operational Cards */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-stretch">
+      <div className="ui-stagger grid grid-cols-1 lg:grid-cols-12 gap-5 items-stretch">
         {/* Card 1: Lead Categories & Tags Donut */}
         <div className="ui-card lg:col-span-4 bg-white rounded-[22px] border border-black/[0.06] p-6 flex flex-col justify-between">
           <div className="flex items-center justify-between">
