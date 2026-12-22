@@ -5,13 +5,6 @@
     --font-display: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, sans-serif;
     --font-sans: 'DM Sans', -apple-system, BlinkMacSystemFont, sans-serif;
     --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
-    --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
-    --ease-in: cubic-bezier(0.7, 0, 0.84, 0);
-    --ease-in-out: cubic-bezier(0.65, 0, 0.35, 1);
-    --dur-1: 140ms;
-    --dur-2: 220ms;
-    --dur-3: 320ms;
-    --dur-4: 420ms;
   }
 
   body {
@@ -47,27 +40,6 @@
 .ui-interactive:active:not(:disabled) { transform: translateY(0) scale(0.98); transition-duration: 90ms; }
 .ui-interactive:focus-visible { outline: 3px solid rgba(91, 92, 230, 0.28); outline-offset: 3px; }
 
-button:not(:disabled), [role="button"] {
-  transition: transform var(--dur-1) var(--ease-out),
-    background-color var(--dur-1) ease, border-color var(--dur-1) ease,
-    color var(--dur-1) ease, box-shadow var(--dur-1) ease, opacity var(--dur-1) ease;
-}
-
-button:not(:disabled):hover, [role="button"]:hover { transform: translateY(-1px); }
-button:not(:disabled):active, [role="button"]:active { transform: translateY(0) scale(0.965); }
-button:focus-visible, [role="button"]:focus-visible {
-  outline: 2px solid rgba(91, 92, 230, 0.55);
-  outline-offset: 3px;
-}
-
-.ui-modal-backdrop {
-  animation: ui-backdrop-enter 220ms ease-out both;
-}
-
-.ui-modal-panel {
-  animation: ui-modal-enter 340ms var(--ease-out) both;
-}
-
 .ui-card {
   transition: transform 220ms cubic-bezier(0.22, 1, 0.36, 1),
     box-shadow 220ms cubic-bezier(0.22, 1, 0.36, 1), border-color 220ms ease;
@@ -79,7 +51,7 @@ button:focus-visible, [role="button"]:focus-visible {
   border-color: rgba(91, 92, 230, 0.16);
 }
 
-.ui-page-enter { animation: ui-page-enter var(--dur-4) var(--ease-out) both; }
+.ui-page-enter { animation: ui-page-enter 440ms cubic-bezier(0.22, 1, 0.36, 1) both; }
 .ui-popover-enter { transform-origin: top center; animation: ui-popover-enter 180ms cubic-bezier(0.22, 1, 0.36, 1) both; }
 .ui-toast-enter { animation: ui-toast-enter 260ms cubic-bezier(0.22, 1, 0.36, 1) both; }
 
@@ -124,24 +96,6 @@ button:focus-visible, [role="button"]:focus-visible {
 @keyframes ui-loading-dot {
   0%, 100% { opacity: 0.3; transform: translateY(0); }
   50% { opacity: 1; transform: translateY(-3px); }
-}
-
-::view-transition-old(root),
-::view-transition-new(root) {
-  animation-duration: 280ms;
-  animation-timing-function: var(--ease-out);
-}
-
-::view-transition-old(root) { animation-name: ui-view-fade-out; }
-::view-transition-new(root) { animation-name: ui-view-fade-in; }
-
-@keyframes ui-view-fade-out { to { opacity: 0; transform: translateY(-4px); } }
-@keyframes ui-view-fade-in { from { opacity: 0; transform: translateY(8px); } }
-
-@keyframes ui-backdrop-enter { from { opacity: 0; } to { opacity: 1; } }
-@keyframes ui-modal-enter {
-  from { opacity: 0; transform: translateY(14px) scale(0.97); }
-  to { opacity: 1; transform: translateY(0) scale(1); }
 }
 
 @media (prefers-reduced-motion: reduce) {
