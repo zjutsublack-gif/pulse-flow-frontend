@@ -148,7 +148,7 @@ export function DashboardPage({ onNavigate, onOpenCsvModal }: DashboardPageProps
       {/* Top Row: Asymmetric Hero Bento Grid matching reference screenshot */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-stretch">
         {/* Left Dark Card: Sales Funnel */}
-        <div className="lg:col-span-8 relative overflow-hidden rounded-[26px] bg-[#18181B] text-white p-6 flex flex-col justify-between min-h-[300px]">
+        <div className="ui-card lg:col-span-8 relative overflow-hidden rounded-[26px] bg-[#18181B] text-white p-6 flex flex-col justify-between min-h-[300px]">
           {/* Subtle coral-to-violet ambient corner glow */}
           <div
             className="pointer-events-none absolute -top-24 -right-20 w-80 h-80 rounded-full opacity-55 blur-3xl"
@@ -244,7 +244,7 @@ export function DashboardPage({ onNavigate, onOpenCsvModal }: DashboardPageProps
         </div>
 
         {/* Right Dark Card: Conversion Arc Gauge */}
-        <div className="lg:col-span-4 relative overflow-hidden rounded-[26px] bg-[#18181B] text-white p-6 flex flex-col justify-between min-h-[300px]">
+        <div className="ui-card lg:col-span-4 relative overflow-hidden rounded-[26px] bg-[#18181B] text-white p-6 flex flex-col justify-between min-h-[300px]">
           <div
             className="pointer-events-none absolute -top-20 -left-16 w-64 h-64 rounded-full opacity-40 blur-3xl"
             style={{
@@ -334,7 +334,7 @@ export function DashboardPage({ onNavigate, onOpenCsvModal }: DashboardPageProps
           </p>
         </div>
 
-        <div className="bg-white rounded-[22px] border border-black/[0.06] p-6 flex flex-col justify-between">
+        <div className="ui-card bg-white rounded-[22px] border border-black/[0.06] p-6 flex flex-col justify-between">
           <div className="flex items-center justify-between">
             <p className="text-xs font-medium text-zinc-500">Active Follow Ups</p>
             <button
@@ -353,7 +353,7 @@ export function DashboardPage({ onNavigate, onOpenCsvModal }: DashboardPageProps
           </p>
         </div>
 
-        <div className="bg-white rounded-[22px] border border-black/[0.06] p-6 flex flex-col justify-between">
+        <div className="ui-card bg-white rounded-[22px] border border-black/[0.06] p-6 flex flex-col justify-between">
           <div className="flex items-center justify-between">
             <p className="text-xs font-medium text-zinc-500">Replied & Interested</p>
             <button
@@ -376,7 +376,7 @@ export function DashboardPage({ onNavigate, onOpenCsvModal }: DashboardPageProps
       {/* Bottom Row: 3 Analytical & Operational Cards */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-stretch">
         {/* Card 1: Lead Categories & Tags Donut */}
-        <div className="lg:col-span-4 bg-white rounded-[22px] border border-black/[0.06] p-6 flex flex-col justify-between">
+        <div className="ui-card lg:col-span-4 bg-white rounded-[22px] border border-black/[0.06] p-6 flex flex-col justify-between">
           <div className="flex items-center justify-between">
             <h3 className="text-base font-semibold text-[#18181B]">Lead Categories</h3>
             <button
@@ -439,7 +439,7 @@ export function DashboardPage({ onNavigate, onOpenCsvModal }: DashboardPageProps
         </div>
 
         {/* Card 2: Channel & Geographic Distribution */}
-        <div className="lg:col-span-4 bg-white rounded-[22px] border border-black/[0.06] p-6 flex flex-col justify-between">
+        <div className="ui-card lg:col-span-4 bg-white rounded-[22px] border border-black/[0.06] p-6 flex flex-col justify-between">
           <div className="flex items-center justify-between">
             <h3 className="text-base font-semibold text-[#18181B]">Channels & Markets</h3>
             <span className="text-xs text-zinc-400 tabular-nums">
@@ -506,7 +506,7 @@ export function DashboardPage({ onNavigate, onOpenCsvModal }: DashboardPageProps
 
         {/* Card 3: Active Sender Pool (Dark-Purple Accent Card matching reference bottom-right) */}
         <div
-          className="lg:col-span-4 rounded-[22px] p-6 text-white flex flex-col justify-between relative overflow-hidden"
+          className="ui-card lg:col-span-4 rounded-[22px] p-6 text-white flex flex-col justify-between relative overflow-hidden"
           style={{
             background: 'linear-gradient(135deg, #27224C 0%, #3E2F92 55%, #18181B 100%)',
           }}
