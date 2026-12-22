@@ -54,17 +54,6 @@ function WorkspaceApp() {
   const [csvModalMinimized, setCsvModalMinimized] = useState(false);
   const [globalSearch, setGlobalSearch] = useState('');
 
-  const navigate = (page: NavPage) => {
-    if (page === activePage) return;
-    const viewTransitionDocument = document as Document & {
-      startViewTransition?: (update: () => void) => void;
-    };
-    if (viewTransitionDocument.startViewTransition) {
-      viewTransitionDocument.startViewTransition(() => setActivePage(page));
-    }
-    else setActivePage(page);
-  };
-
   const openCsvModal = () => {
     setCsvModalOpen(true);
     setCsvModalMinimized(false);
@@ -88,7 +77,7 @@ function WorkspaceApp() {
   return (
     <AppShell
       activePage={activePage}
-      onNavigate={navigate}
+      onNavigate={setActivePage}
       onOpenCsvModal={openCsvModal}
       globalSearch={globalSearch}
       onGlobalSearchChange={setGlobalSearch}
@@ -97,7 +86,7 @@ function WorkspaceApp() {
         <div key={activePage} className="ui-page-enter">
         {activePage === 'dashboard' && (
           <DashboardPage
-            onNavigate={navigate}
+            onNavigate={setActivePage}
             onOpenCsvModal={openCsvModal}
           />
         )}
@@ -113,7 +102,7 @@ function WorkspaceApp() {
         {activePage === 'accounts' && <AccountsPage />}
         {activePage === 'campaigns' && (
           <CampaignsPage
-            onNavigate={navigate}
+            onNavigate={setActivePage}
             onOpenCsvModal={openCsvModal}
           />
         )}
@@ -135,7 +124,7 @@ function WorkspaceApp() {
         }}
         onImported={(_listId, wasMinimized) => {
           if (!wasMinimized) {
-            navigate('leads');
+            setActivePage('leads');
           }
         }}
       />
