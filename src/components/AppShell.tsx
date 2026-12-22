@@ -273,7 +273,7 @@ export function AppShell({
               className="w-full h-9 pl-9 pr-4 rounded-xl bg-[#F5F5F7] text-xs text-[#18181B] placeholder:text-zinc-400 border border-transparent focus:border-[#5B5CE6]/40 focus:bg-white outline-none transition-all"
             />
             {globalSearch.trim() && (
-              <div className="absolute top-11 left-0 right-0 bg-white rounded-2xl border border-black/10 shadow-xl p-2 z-50">
+              <div className="ui-popover-enter absolute top-11 left-0 right-0 bg-white rounded-2xl border border-black/10 shadow-xl p-2 z-50">
                 {searchHits.length === 0 ? (
                   <p className="text-xs text-zinc-500 px-3 py-2">No loaded leads match "{globalSearch}"</p>
                 ) : (
