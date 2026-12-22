@@ -199,7 +199,7 @@ export function CsvImporterModal({
 
   if (minimized) {
     return (
-      <div className="ui-modal-panel fixed bottom-20 md:bottom-5 left-4 md:left-[96px] z-40 w-80 bg-white rounded-2xl border border-black/10 shadow-2xl p-4 space-y-2.5">
+      <div className="fixed bottom-20 md:bottom-5 left-4 md:left-[96px] z-40 w-80 bg-white rounded-2xl border border-black/10 shadow-2xl p-4 space-y-2.5">
         <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-2 min-w-0">
             {importing ? (
@@ -258,8 +258,8 @@ export function CsvImporterModal({
   }
 
   return (
-    <div className="ui-modal-backdrop fixed inset-0 z-50 bg-black/45 backdrop-blur-xs flex items-center justify-center p-4">
-      <div className="ui-modal-panel bg-white rounded-[24px] border border-black/10 shadow-2xl max-w-2xl w-full max-h-[90vh] overflow-y-auto p-6">
+    <div className="fixed inset-0 z-50 bg-black/45 backdrop-blur-xs flex items-center justify-center p-4">
+      <div className="bg-white rounded-[24px] border border-black/10 shadow-2xl max-w-2xl w-full max-h-[90vh] overflow-y-auto p-6">
         <div className="flex items-center justify-between pb-4 border-b border-black/5">
           <div>
             <h2 className="text-lg font-bold text-[#18181B]">Import Google Maps CSV Leads</h2>
