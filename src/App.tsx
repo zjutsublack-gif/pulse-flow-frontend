@@ -57,6 +57,7 @@ function WorkspaceApp() {
       onGlobalSearchChange={setGlobalSearch}
     >
       <Suspense fallback={<LoadingView /> }>
+        <div key={activePage} className="ui-page-enter">
         {activePage === 'dashboard' && (
           <DashboardPage
             onNavigate={setActivePage}
@@ -83,7 +84,7 @@ function WorkspaceApp() {
         {activePage === 'inbox' && <InboxPage />}
         {activePage === 'settings' && <SettingsPage />}
         {activePage === 'admin' && (isAdmin ? <AdminPage /> : <SettingsPage />)}
-
+        </div>
       </Suspense>
 
       {csvModalOpen && <Suspense fallback={null}>
