@@ -109,7 +109,7 @@ export function AppShell({
           <div className={`flex items-center ${sidebarExpanded ? 'justify-between px-2' : 'justify-center'}`}>
             <button
               onClick={() => onNavigate('dashboard')}
-              className="flex items-center gap-2.5 cursor-pointer group"
+              className="ui-interactive flex items-center gap-2.5 cursor-pointer group"
               title="PulseFlow AI"
             >
               <div className="w-10 h-10 rounded-2xl flex items-center justify-center text-[#18181B] group-hover:bg-zinc-100 transition-colors">
@@ -152,7 +152,7 @@ export function AppShell({
                   key={item.id}
                   onClick={() => onNavigate(item.id)}
                   title={item.label}
-                  className={`relative flex items-center transition-all duration-150 cursor-pointer whitespace-nowrap ${
+                  className={`ui-interactive relative flex items-center transition-all duration-150 cursor-pointer whitespace-nowrap ${
                     sidebarExpanded ? 'w-full px-3 py-2.5 gap-3 rounded-2xl' : 'w-11 h-11 justify-center rounded-2xl'
                   } ${
                     isActive
@@ -195,7 +195,7 @@ export function AppShell({
           )}
           <button
             onClick={() => setShowUserMenu((v) => !v)}
-            className={`flex items-center gap-2.5 rounded-2xl p-1 hover:bg-zinc-100 transition-colors cursor-pointer ${
+            className={`ui-interactive flex items-center gap-2.5 rounded-2xl p-1 hover:bg-zinc-100 transition-colors cursor-pointer ${
               sidebarExpanded ? 'w-full px-2 py-1.5' : ''
             }`}
             title={user?.email || 'Account'}
@@ -223,7 +223,7 @@ export function AppShell({
           </button>
 
           {showUserMenu && (
-            <div className="absolute bottom-14 left-2 w-60 bg-white rounded-2xl border border-black/10 shadow-xl p-3 z-50">
+            <div className="ui-popover-enter absolute bottom-14 left-2 w-60 bg-white rounded-2xl border border-black/10 shadow-xl p-3 z-50">
               <div className="px-2 py-1.5 border-b border-black/5">
                 <p className="text-xs font-semibold text-[#18181B] truncate">{user?.displayName}</p>
                 <p className="text-[11px] text-zinc-500 truncate">{user?.email}</p>
@@ -284,7 +284,7 @@ export function AppShell({
                         onGlobalSearchChange('');
                         onNavigate('leads');
                       }}
-                      className="w-full text-left px-3 py-2 rounded-xl hover:bg-zinc-50 flex items-center justify-between gap-2 cursor-pointer"
+                      className="ui-interactive w-full text-left px-3 py-2 rounded-xl hover:bg-zinc-50 flex items-center justify-between gap-2 cursor-pointer"
                     >
                       <div className="min-w-0">
                         <p className="text-xs font-semibold text-[#18181B] truncate">{lead.businessName}</p>
@@ -306,14 +306,14 @@ export function AppShell({
           <div className="flex items-center gap-2.5 shrink-0">
             <button
               onClick={onOpenCsvModal}
-              className="px-3.5 py-2 rounded-xl bg-white border border-black/10 text-xs font-medium text-[#18181B] hover:bg-zinc-50 transition-colors flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
+              className="ui-interactive px-3.5 py-2 rounded-xl bg-white border border-black/10 text-xs font-medium text-[#18181B] hover:bg-zinc-50 transition-colors flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
             >
               <Upload className="w-3.5 h-3.5" />
               Import CSV
             </button>
             <button
               onClick={() => onNavigate('automations')}
-              className="px-3.5 py-2 rounded-xl bg-[#18181B] text-white text-xs font-medium hover:bg-zinc-800 transition-colors flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
+              className="ui-interactive px-3.5 py-2 rounded-xl bg-[#18181B] text-white text-xs font-medium hover:bg-zinc-800 transition-colors flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
             >
               <Plus className="w-3.5 h-3.5" />
               New Pipeline
@@ -337,7 +337,7 @@ export function AppShell({
             <button
               key={item.id}
               onClick={() => onNavigate(item.id)}
-              className={`p-2 rounded-xl cursor-pointer ${
+              className={`ui-interactive p-2 rounded-xl cursor-pointer ${
                 isActive ? 'bg-[#18181B] text-white' : 'text-zinc-500'
               }`}
               title={item.label}
@@ -354,7 +354,7 @@ export function AppShell({
           {toasts.map((toast) => (
             <div
               key={toast.id}
-              className={`px-4 py-3 rounded-2xl shadow-lg border text-xs font-medium flex items-center justify-between gap-3 ${
+              className={`ui-toast-enter px-4 py-3 rounded-2xl shadow-lg border text-xs font-medium flex items-center justify-between gap-3 ${
                 toast.type === 'error'
                   ? 'bg-red-50 border-red-200 text-red-800'
                   : toast.type === 'success'
