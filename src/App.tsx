@@ -21,7 +21,30 @@ const AdminPage = lazy(() => import('./pages/AdminPage.tsx').then((module) => ({
 const CsvImporterModal = lazy(() => import('./components/CsvImporterModal.tsx').then((module) => ({ default: module.CsvImporterModal })));
 
 function LoadingView() {
-  return <p className="px-4 py-6 text-sm text-zinc-500" role="status">Loading…</p>;
+  return (
+    <div className="space-y-5" role="status" aria-label="Loading workspace">
+      <div className="flex items-center justify-between">
+        <div className="space-y-2">
+          <div className="ui-shimmer h-5 w-36 rounded-lg" />
+          <div className="ui-shimmer h-3 w-56 rounded-md" />
+        </div>
+        <div className="flex gap-1.5" aria-hidden="true">
+          <span className="ui-loading-dot h-2 w-2 rounded-full bg-[#5B5CE6]" />
+          <span className="ui-loading-dot h-2 w-2 rounded-full bg-[#5B5CE6]" />
+          <span className="ui-loading-dot h-2 w-2 rounded-full bg-[#5B5CE6]" />
+        </div>
+      </div>
+      <div className="grid grid-cols-1 gap-5 lg:grid-cols-3">
+        <div className="ui-shimmer h-64 rounded-[26px] lg:col-span-2" />
+        <div className="ui-shimmer h-64 rounded-[26px]" />
+      </div>
+      <div className="grid grid-cols-1 gap-5 md:grid-cols-3">
+        <div className="ui-shimmer h-32 rounded-[22px]" />
+        <div className="ui-shimmer h-32 rounded-[22px]" />
+        <div className="ui-shimmer h-32 rounded-[22px]" />
+      </div>
+    </div>
+  );
 }
 
 function WorkspaceApp() {
@@ -39,7 +62,10 @@ function WorkspaceApp() {
   if (!authReady) {
     return (
       <div className="min-h-screen bg-[#F5F5F7] flex items-center justify-center">
-        <p className="text-xs font-medium text-zinc-500">Connecting workspace...</p>
+        <div className="flex items-center gap-3 rounded-2xl border border-black/[0.06] bg-white px-4 py-3 shadow-sm">
+          <span className="h-2.5 w-2.5 animate-pulse rounded-full bg-[#5B5CE6]" />
+          <p className="text-xs font-medium text-zinc-500">Connecting workspace...</p>
+        </div>
       </div>
     );
   }
