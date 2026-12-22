@@ -51,9 +51,25 @@
   border-color: rgba(91, 92, 230, 0.16);
 }
 
-.ui-page-enter { animation: ui-page-enter 360ms cubic-bezier(0.22, 1, 0.36, 1) both; }
+.ui-page-enter { animation: ui-page-enter 440ms cubic-bezier(0.22, 1, 0.36, 1) both; }
 .ui-popover-enter { transform-origin: top center; animation: ui-popover-enter 180ms cubic-bezier(0.22, 1, 0.36, 1) both; }
 .ui-toast-enter { animation: ui-toast-enter 260ms cubic-bezier(0.22, 1, 0.36, 1) both; }
+
+.ui-stagger > * { animation: ui-card-enter 520ms cubic-bezier(0.22, 1, 0.36, 1) both; }
+.ui-stagger > *:nth-child(1) { animation-delay: 40ms; }
+.ui-stagger > *:nth-child(2) { animation-delay: 100ms; }
+.ui-stagger > *:nth-child(3) { animation-delay: 160ms; }
+.ui-stagger > *:nth-child(4) { animation-delay: 220ms; }
+
+.ui-shimmer {
+  background: linear-gradient(105deg, #ececf0 8%, #fafafa 18%, #ececf0 33%);
+  background-size: 220% 100%;
+  animation: ui-shimmer 1.35s linear infinite;
+}
+
+.ui-loading-dot { animation: ui-loading-dot 1s ease-in-out infinite; }
+.ui-loading-dot:nth-child(2) { animation-delay: 120ms; }
+.ui-loading-dot:nth-child(3) { animation-delay: 240ms; }
 
 @keyframes ui-page-enter {
   from { opacity: 0; transform: translateY(8px); }
@@ -68,6 +84,18 @@
 @keyframes ui-toast-enter {
   from { opacity: 0; transform: translateY(8px) scale(0.97); }
   to { opacity: 1; transform: translateY(0) scale(1); }
+}
+
+@keyframes ui-card-enter {
+  from { opacity: 0; transform: translateY(18px) scale(0.985); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+
+@keyframes ui-shimmer { to { background-position: -220% 0; } }
+
+@keyframes ui-loading-dot {
+  0%, 100% { opacity: 0.3; transform: translateY(0); }
+  50% { opacity: 1; transform: translateY(-3px); }
 }
 
 @media (prefers-reduced-motion: reduce) {
