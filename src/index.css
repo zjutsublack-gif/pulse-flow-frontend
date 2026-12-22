@@ -27,6 +27,59 @@
   font-variant-numeric: tabular-nums;
 }
 
+/* Shared interaction language: quiet lift, tactile press, and soft entry motion. */
+.ui-interactive {
+  transition: transform 180ms cubic-bezier(0.22, 1, 0.36, 1),
+    box-shadow 180ms cubic-bezier(0.22, 1, 0.36, 1),
+    background-color 180ms ease, border-color 180ms ease, color 180ms ease,
+    opacity 180ms ease;
+  will-change: transform;
+}
+
+.ui-interactive:hover:not(:disabled) { transform: translateY(-2px); }
+.ui-interactive:active:not(:disabled) { transform: translateY(0) scale(0.98); transition-duration: 90ms; }
+.ui-interactive:focus-visible { outline: 3px solid rgba(91, 92, 230, 0.28); outline-offset: 3px; }
+
+.ui-card {
+  transition: transform 220ms cubic-bezier(0.22, 1, 0.36, 1),
+    box-shadow 220ms cubic-bezier(0.22, 1, 0.36, 1), border-color 220ms ease;
+}
+
+.ui-card:hover {
+  transform: translateY(-3px);
+  box-shadow: 0 18px 38px rgba(24, 24, 27, 0.08);
+  border-color: rgba(91, 92, 230, 0.16);
+}
+
+.ui-page-enter { animation: ui-page-enter 360ms cubic-bezier(0.22, 1, 0.36, 1) both; }
+.ui-popover-enter { transform-origin: top center; animation: ui-popover-enter 180ms cubic-bezier(0.22, 1, 0.36, 1) both; }
+.ui-toast-enter { animation: ui-toast-enter 260ms cubic-bezier(0.22, 1, 0.36, 1) both; }
+
+@keyframes ui-page-enter {
+  from { opacity: 0; transform: translateY(8px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+@keyframes ui-popover-enter {
+  from { opacity: 0; transform: translateY(-5px) scale(0.98); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+
+@keyframes ui-toast-enter {
+  from { opacity: 0; transform: translateY(8px) scale(0.97); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    scroll-behavior: auto !important;
+    transition-duration: 0.01ms !important;
+  }
+  .ui-interactive:hover:not(:disabled), .ui-card:hover { transform: none; }
+}
+
 .canvas-dots {
   background-color: #F8F9FB;
   background-image: radial-gradient(rgba(15, 23, 42, 0.12) 1px, transparent 1px);
