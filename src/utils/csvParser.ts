@@ -1,5 +1,6 @@
 import Papa from 'papaparse';
 import type { AutoTagRule, Lead } from '../types/index.ts';
+import { normalizePhoneKey } from './phone.ts';
 
 export interface CsvImportOptions {
   autoTag: boolean;
@@ -175,7 +176,8 @@ export function parseGoogleMapsCsv(
           dedupeTokens.forEach((tok) => seenKeys.add(tok));
 
           const isPreviouslyContacted =
-            (phoneE164 && options.existingContactedSet.has(phoneE164.toLowerCase())) ||
+            (phoneE164 && (options.existingContactedSet.has(phoneE164.toLowerCase()) ||
+              (normalizePhoneKey(phoneE164) ? options.existingContactedSet.has(normalizePhoneKey(phoneE164)) : false))) ||
             (emailPrimary && options.existingContactedSet.has(emailPrimary.toLowerCase())) ||
             (emailSecondary && options.existingContactedSet.has(emailSecondary.toLowerCase())) ||
             (googlePlaceId && options.existingContactedSet.has(googlePlaceId.toLowerCase())) ||

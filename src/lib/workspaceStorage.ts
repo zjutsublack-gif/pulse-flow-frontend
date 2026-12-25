@@ -1,7 +1,17 @@
 import * as firestore from 'firebase/firestore';
 import { apiFetch } from './backend';
 
-export const usesPostgres = import.meta.env.VITE_WORKSPACE_STORAGE === 'postgres';
+/**
+ * Workspace storage is PostgreSQL-only.
+ *
+ * This module exposes a small Firestore-shaped API (`collection`, `doc`,
+ * `getDocs`, `setDoc`, ...) but every call is forwarded to the backend's
+ * `/api/workspace/*` endpoints, which persist to PostgreSQL. There is no
+ * Firestore fallback: Firebase is used for authentication only. The old
+ * `VITE_WORKSPACE_STORAGE` switch and the real-Firestore branch were removed
+ * so workspace data can never silently land in Firestore again.
+ */
+export const usesPostgres = true;
 
 type Ref = { path: string; id: string };
 type Filter = { field: string; value: unknown } | { limit: number } | { after: string };
@@ -85,5 +95,14 @@ const postgres = {
 export const {
   collection, doc, query, where, limit, startAfter, serverTimestamp, getDoc, getDocs,
   setDoc, updateDoc, deleteDoc, writeBatch,
-} = usesPostgres ? postgres as unknown as typeof firestore : firestore;
+} = postgres as unknown as typeof firestore;
 export type { Query, QuerySnapshot, QueryDocumentSnapshot, DocumentData } from 'firebase/firestore';
+
+/**
+ * Placeholder passed as the first argument to `doc()`/`collection()`/
+ * `writeBatch()` calls. The Postgres shim ignores it (refs are built from
+ * path segments only), so this is `null` cast to the Firestore type. It exists
+ * purely so existing call sites keep their familiar shape without importing a
+ * real Firestore client.
+ */
+export const db = null as unknown as firestore.Firestore;

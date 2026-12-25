@@ -21,6 +21,7 @@ import {
 } from 'lucide-react';
 import { useWorkspace } from '../context/WorkspaceContext.tsx';
 import { renderTemplateForLead } from '../utils/spintax.ts';
+import { normalizePhoneKey } from '../utils/phone.ts';
 import type { ChannelType, NavPage } from '../types/index.ts';
 
 interface CampaignsPageProps {
@@ -125,14 +126,14 @@ export function CampaignsPage({ onNavigate, onOpenCsvModal }: CampaignsPageProps
       return true;
     });
 
-    const excluded = base.filter((l) => {
-      const id = channel === 'GMAIL' ? l.emailPrimary : l.phoneE164;
-      return l.doNotContact || contactedIdentifiersSet.has(id.toLowerCase());
-    });
-    const eligible = base.filter((l) => {
-      const id = channel === 'GMAIL' ? l.emailPrimary : l.phoneE164;
-      return !l.doNotContact && !contactedIdentifiersSet.has(id.toLowerCase());
-    });
+    const isContacted = (l: (typeof base)[number]) => {
+      if (channel === 'GMAIL') return contactedIdentifiersSet.has(l.emailPrimary.toLowerCase());
+      if (contactedIdentifiersSet.has(l.phoneE164.toLowerCase())) return true;
+      const key = normalizePhoneKey(l.phoneE164);
+      return Boolean(key && contactedIdentifiersSet.has(key));
+    };
+    const excluded = base.filter((l) => l.doNotContact || isContacted(l));
+    const eligible = base.filter((l) => !l.doNotContact && !isContacted(l));
 
     return { totalMatched: base.length, eligible, excludedCount: excluded.length };
   }, [channel, contactedIdentifiersSet, leads, targetListId, targetTag]);

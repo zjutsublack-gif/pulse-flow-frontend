@@ -1,5 +1,4 @@
 import {
-  usesPostgres,
   collection,
   doc,
   getDoc,
@@ -17,8 +16,8 @@ import {
   type QuerySnapshot,
   type QueryDocumentSnapshot,
   type DocumentData,
+  db,
 } from './workspaceStorage';
-import { db, handleFirestoreError, isFirestoreQuotaError, OperationType } from './firebase.ts';
 import {
   deleteCachedList,
   getCachedListsForUser,
@@ -67,6 +66,18 @@ function sortByUpdatedDesc<T extends { updatedAt?: any; createdAt?: any }>(items
   );
 }
 
+/**
+ * Workspace storage error surface. All data lives in PostgreSQL now, so
+ * errors are plain backend errors — log them with the record path and rethrow
+ * a readable message. (This replaces the old Firestore quota/error helper;
+ * there is no Firestore quota anymore.)
+ */
+function handleStorageError(error: unknown, path: string): never {
+  const message = error instanceof Error ? error.message : String(error || 'Unknown storage error');
+  console.error(`Workspace storage error (${path}):`, message);
+  throw new Error(message);
+}
+
 // --- Users & Workspace Settings ---
 export async function ensureUserAndSettings(params: {
   uid: string;
@@ -88,7 +99,7 @@ export async function ensureUserAndSettings(params: {
       });
     }
   } catch (err) {
-    handleFirestoreError(err, OperationType.WRITE, `users/${params.uid}`);
+    handleStorageError(err, `users/${params.uid}`);
   }
 
   const settingsRef = doc(db, 'workspaceSettings', params.uid);
@@ -96,7 +107,7 @@ export async function ensureUserAndSettings(params: {
   try {
     snap = await getDoc(settingsRef);
   } catch (err) {
-    handleFirestoreError(err, OperationType.GET, `workspaceSettings/${params.uid}`);
+    handleStorageError(err, `workspaceSettings/${params.uid}`);
   }
 
   if (snap.exists()) {
@@ -147,7 +158,7 @@ export async function ensureUserAndSettings(params: {
     });
     return defaults;
   } catch (err) {
-    handleFirestoreError(err, OperationType.CREATE, `workspaceSettings/${params.uid}`);
+    handleStorageError(err, `workspaceSettings/${params.uid}`);
   }
 }
 
@@ -162,7 +173,7 @@ export async function updateWorkspaceSettings(
       updatedAt: serverTimestamp(),
     });
   } catch (err) {
-    handleFirestoreError(err, OperationType.UPDATE, `workspaceSettings/${uid}`);
+    handleStorageError(err, `workspaceSettings/${uid}`);
   }
 }
 
@@ -177,35 +188,7 @@ export async function listLeadLists(uid: string): Promise<LeadList[]> {
     const snap = await getDocs(q);
     return sortByCreatedDesc(snap.docs.map((d) => d.data() as LeadList));
   } catch (err) {
-    handleFirestoreError(err, OperationType.LIST, 'leadLists');
-  }
-}
-
-// In-memory index mapping leadId -> chunkId and chunkId -> leads for zero-read updates/deletes
-const leadIdToChunkId = new Map<string, string>();
-const chunkDocLeadsCache = new Map<string, Lead[]>();
-
-function indexChunkLeads(chunkId: string, leads: Lead[]) {
-  chunkDocLeadsCache.set(chunkId, leads);
-  for (const l of leads) {
-    leadIdToChunkId.set(l.id, chunkId);
-  }
-}
-
-function hydrateChunkMappings(chunkMap: Record<string, string> | undefined, leads: Lead[]) {
-  if (!chunkMap) return;
-  const byChunk = new Map<string, Lead[]>();
-  for (const lead of leads) {
-    const cid = chunkMap[lead.id];
-    if (cid) {
-      leadIdToChunkId.set(lead.id, cid);
-      const arr = byChunk.get(cid);
-      if (arr) arr.push(lead);
-      else byChunk.set(cid, [lead]);
-    }
-  }
-  for (const [cid, arr] of byChunk.entries()) {
-    chunkDocLeadsCache.set(cid, arr);
+    handleStorageError(err, 'leadLists');
   }
 }
 
@@ -220,7 +203,7 @@ export async function createLeadListWithLeads(params: {
   onProgress?: (saved: number, total: number) => void;
   onListCreated?: (listId: string) => void;
   signal?: AbortSignal;
-}): Promise<{ list: LeadList; leads: Lead[]; chunkMap: Record<string, string> }> {
+}): Promise<{ list: LeadList; leads: Lead[] }> {
   if (params.signal?.aborted) {
     throw new DOMException('Upload cancelled', 'AbortError');
   }
@@ -242,7 +225,7 @@ export async function createLeadListWithLeads(params: {
     });
     params.onListCreated?.(listId);
   } catch (err) {
-    handleFirestoreError(err, OperationType.CREATE, `leadLists/${listId}`);
+    handleStorageError(err, `leadLists/${listId}`);
   }
 
   if (params.signal?.aborted) {
@@ -282,166 +265,32 @@ export async function createLeadListWithLeads(params: {
     notes: String(lead.notes || '').slice(0, 4000),
   }));
 
-  if (usesPostgres) {
-    let saved = 0;
-    const batchSize = 500;
-    while (saved < prepared.length) {
-      if (params.signal?.aborted) throw new DOMException('Upload cancelled', 'AbortError');
-      const rows = prepared.slice(saved, saved + batchSize);
-      const batch = writeBatch(db);
-      for (const lead of rows) {
-        batch.set(doc(db, 'leads', lead.id), {
-          ...lead,
-          createdAt: serverTimestamp(),
-          updatedAt: serverTimestamp(),
-        });
-      }
-      await batch.commit();
-      saved += rows.length;
-      params.onProgress?.(saved, prepared.length);
-    }
-    return { list: listDoc, leads: prepared, chunkMap: {} };
-  }
-
-  const MAX_LEADS_PER_CHUNK = 100;
-  const MAX_BYTES_PER_CHUNK = 320_000;
-  const chunkDocs: Array<{ id: string; chunkIndex: number; leads: Lead[] }> = [];
-  let currentLeads: Lead[] = [];
-  let currentBytes = 0;
-
-  for (const item of prepared) {
-    const estBytes = JSON.stringify(item).length + 8;
-    if (
-      currentLeads.length >= MAX_LEADS_PER_CHUNK ||
-      (currentLeads.length > 0 && currentBytes + estBytes > MAX_BYTES_PER_CHUNK)
-    ) {
-      const idx = chunkDocs.length;
-      chunkDocs.push({
-        id: `${listId}_c_${String(idx).padStart(5, '0')}`,
-        chunkIndex: idx,
-        leads: currentLeads,
-      });
-      currentLeads = [];
-      currentBytes = 0;
-    }
-    currentLeads.push(item);
-    currentBytes += estBytes;
-  }
-  if (currentLeads.length > 0) {
-    const idx = chunkDocs.length;
-    chunkDocs.push({
-      id: `${listId}_c_${String(idx).padStart(5, '0')}`,
-      chunkIndex: idx,
-      leads: currentLeads,
-    });
-  }
-
-  // Group chunkDocs into batches of 20 chunk docs (~1MB per WriteBatch)
-  const CHUNKS_PER_BATCH = 20;
-  const batches: Array<typeof chunkDocs> = [];
-  for (let i = 0; i < chunkDocs.length; i += CHUNKS_PER_BATCH) {
-    batches.push(chunkDocs.slice(i, i + CHUNKS_PER_BATCH));
-  }
-
-  let nextIdx = 0;
+  // PostgreSQL storage: one row per lead, inserted in batches of 500.
+  // (The old Firestore path packed leads into 100-lead `leadChunks` documents;
+  // that code was removed when storage moved to Postgres-only.)
   let saved = 0;
-  const CONCURRENCY = 2;
-  const workerCount = Math.min(CONCURRENCY, batches.length);
-
-  const commitBatchWithRetry = async (batchItems: typeof chunkDocs) => {
-    const maxAttempts = 2;
-    for (let attempt = 1; attempt <= maxAttempts; attempt++) {
-      if (params.signal?.aborted) {
-        throw new DOMException('Upload cancelled', 'AbortError');
-      }
-      const batch = writeBatch(db);
-      for (const ch of batchItems) {
-        batch.set(doc(db, 'leadChunks', ch.id), {
-          id: ch.id,
-          ownerId: params.uid,
-          listId,
-          chunkIndex: ch.chunkIndex,
-          count: ch.leads.length,
-          leads: ch.leads,
-          createdAt: serverTimestamp(),
-          updatedAt: serverTimestamp(),
-        });
-      }
-      try {
-        await batch.commit();
-        for (const ch of batchItems) {
-          indexChunkLeads(ch.id, ch.leads);
-        }
-        return;
-      } catch (err: any) {
-        if (params.signal?.aborted) {
-          throw new DOMException('Upload cancelled', 'AbortError');
-        }
-        const msg = String(err?.message || err || '').toLowerCase();
-        if (isFirestoreQuotaError(err) || msg.includes('permission') || attempt === maxAttempts) {
-          handleFirestoreError(err, OperationType.WRITE, 'leadChunks');
-        }
-        await new Promise((r) => setTimeout(r, 400 * attempt));
-      }
+  const batchSize = 500;
+  while (saved < prepared.length) {
+    if (params.signal?.aborted) throw new DOMException('Upload cancelled', 'AbortError');
+    const rows = prepared.slice(saved, saved + batchSize);
+    const batch = writeBatch(db);
+    for (const lead of rows) {
+      batch.set(doc(db, 'leads', lead.id), {
+        ...lead,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
     }
-  };
-
-  const workers = Array.from({ length: workerCount }, async () => {
-    while (nextIdx < batches.length) {
-      if (params.signal?.aborted) {
-        throw new DOMException('Upload cancelled', 'AbortError');
-      }
-      const batchIdx = nextIdx++;
-      const batchItems = batches[batchIdx];
-      await commitBatchWithRetry(batchItems);
-      const countInBatch = batchItems.reduce((sum, ch) => sum + ch.leads.length, 0);
-      saved += countInBatch;
-      params.onProgress?.(saved, prepared.length);
-    }
-  });
-
-  await Promise.all(workers);
-
-  const chunkMap: Record<string, string> = {};
-  for (const ch of chunkDocs) {
-    for (const l of ch.leads) {
-      chunkMap[l.id] = ch.id;
-    }
+    await batch.commit();
+    saved += rows.length;
+    params.onProgress?.(saved, prepared.length);
   }
-
-  return {
-    list: listDoc,
-    leads: prepared,
-    chunkMap,
-  };
+  return { list: listDoc, leads: prepared };
 }
 
 export async function deleteLeadListAndLeads(uid: string, listId: string): Promise<void> {
   try {
-    // 1. Delete chunked lead pages first (fast, ~100x fewer deletes)
-    let hasMoreChunks = true;
-    while (hasMoreChunks) {
-      const cq = query(
-        collection(db, 'leadChunks'),
-        where('ownerId', '==', uid),
-        where('listId', '==', listId),
-        limit(500)
-      );
-      const cSnap = await getDocs(cq);
-      if (cSnap.empty) {
-        hasMoreChunks = false;
-        break;
-      }
-      const batch = writeBatch(db);
-      cSnap.docs.forEach((d) => {
-        chunkDocLeadsCache.delete(d.id);
-        batch.delete(d.ref);
-      });
-      await batch.commit();
-      if (cSnap.size < 500) hasMoreChunks = false;
-    }
-
-    // 2. Clean up any legacy individual /leads docs if present
+    // Delete this list's individual lead rows (PostgreSQL storage).
     let hasMoreLegacy = true;
     while (hasMoreLegacy) {
       const q = query(
@@ -468,7 +317,7 @@ export async function deleteLeadListAndLeads(uid: string, listId: string): Promi
 
     await deleteDoc(doc(db, 'leadLists', listId));
   } catch (err) {
-    handleFirestoreError(err, OperationType.DELETE, `leadLists/${listId}`);
+    handleStorageError(err, `leadLists/${listId}`);
   }
 }
 
@@ -479,56 +328,15 @@ export async function deleteLeadsBatch(params: {
 }): Promise<void> {
   if (params.leadIds.length === 0) return;
   try {
-    const chunkDeletes = new Map<string, Set<string>>();
-    const legacyIds: string[] = [];
-
-    for (const id of params.leadIds) {
-      const chunkId = leadIdToChunkId.get(id);
-      if (chunkId) {
-        if (!chunkDeletes.has(chunkId)) chunkDeletes.set(chunkId, new Set());
-        chunkDeletes.get(chunkId)!.add(id);
-      } else {
-        legacyIds.push(id);
-      }
+    // PostgreSQL storage: leads are individual rows — delete them directly.
+    const batchPromises: Promise<void>[] = [];
+    for (let i = 0; i < params.leadIds.length; i += 500) {
+      const slice = params.leadIds.slice(i, i + 500);
+      const batch = writeBatch(db);
+      slice.forEach((leadId) => batch.delete(doc(db, 'leads', leadId)));
+      batchPromises.push(batch.commit());
     }
-
-    // Update affected leadChunks
-    for (const [chunkId, idSet] of chunkDeletes.entries()) {
-      let existingLeads = chunkDocLeadsCache.get(chunkId);
-      if (!existingLeads) {
-        const snap = await getDoc(doc(db, 'leadChunks', chunkId));
-        if (snap.exists()) {
-          existingLeads = (snap.data().leads || []) as Lead[];
-        }
-      }
-      if (existingLeads) {
-        const remaining = existingLeads.filter((l) => !idSet.has(l.id));
-        idSet.forEach((id) => leadIdToChunkId.delete(id));
-        if (remaining.length === 0) {
-          chunkDocLeadsCache.delete(chunkId);
-          await deleteDoc(doc(db, 'leadChunks', chunkId));
-        } else {
-          indexChunkLeads(chunkId, remaining);
-          await updateDoc(doc(db, 'leadChunks', chunkId), {
-            leads: remaining,
-            count: remaining.length,
-            updatedAt: serverTimestamp(),
-          });
-        }
-      }
-    }
-
-    // Delete any legacy /leads docs
-    if (legacyIds.length > 0) {
-      const batchPromises: Promise<void>[] = [];
-      for (let i = 0; i < legacyIds.length; i += 500) {
-        const slice = legacyIds.slice(i, i + 500);
-        const batch = writeBatch(db);
-        slice.forEach((leadId) => batch.delete(doc(db, 'leads', leadId)));
-        batchPromises.push(batch.commit());
-      }
-      await Promise.all(batchPromises);
-    }
+    await Promise.all(batchPromises);
 
     if (typeof params.nextEligibleCount === 'number') {
       await updateDoc(doc(db, 'leadLists', params.listId), {
@@ -537,7 +345,7 @@ export async function deleteLeadsBatch(params: {
       });
     }
   } catch (err) {
-    handleFirestoreError(err, OperationType.DELETE, 'leads');
+    handleStorageError(err, 'leads');
   }
 }
 
@@ -556,39 +364,14 @@ export async function fetchLeadsByListPage(params: {
 }> {
   const size = params.pageSize ?? LEADS_PAGE_SIZE;
   try {
-    // Prefer quota-efficient leadChunks (5 chunks x 100 leads = 500 leads in 5 reads)
-    const chunksLimit = Math.max(1, Math.ceil(size / 100));
-    const chunkConstraints = [
-      where('ownerId', '==', params.uid),
-      where('listId', '==', params.listId),
-      ...(params.cursor ? [startAfter(params.cursor)] : []),
-      limit(chunksLimit),
-    ];
-    const chunkQ = query(collection(db, 'leadChunks'), ...chunkConstraints);
-    const chunkSnap = await getDocs(chunkQ);
-
-    if (!chunkSnap.empty) {
-      const leads: Lead[] = [];
-      for (const d of chunkSnap.docs) {
-        const chunkLeads = (d.data().leads || []) as Lead[];
-        indexChunkLeads(d.id, chunkLeads);
-        leads.push(...chunkLeads);
-      }
-      return {
-        leads,
-        lastDoc: chunkSnap.docs[chunkSnap.docs.length - 1],
-        hasMore: chunkSnap.docs.length === chunksLimit,
-      };
-    }
-
-    // Fallback to legacy /leads collection for lists uploaded before chunking
-    const legacyConstraints = [
+    // PostgreSQL storage: leads are individual rows in the `leads` collection.
+    const constraints = [
       where('ownerId', '==', params.uid),
       where('listId', '==', params.listId),
       ...(params.cursor ? [startAfter(params.cursor)] : []),
       limit(size),
     ];
-    const q = query(collection(db, 'leads'), ...legacyConstraints);
+    const q = query(collection(db, 'leads'), ...constraints);
     const snap = await getDocs(q);
     return {
       leads: snap.docs.map((d) => d.data() as Lead),
@@ -596,30 +379,13 @@ export async function fetchLeadsByListPage(params: {
       hasMore: snap.docs.length === size,
     };
   } catch (err) {
-    handleFirestoreError(err, OperationType.LIST, 'leads');
+    handleStorageError(err, 'leads');
   }
 }
 
 export async function fetchWorkspaceLeadsSample(uid: string, maxCount = 500): Promise<Lead[]> {
   try {
-    const chunkCountNeeded = Math.max(1, Math.ceil(maxCount / 100));
-    const chunkQ = query(
-      collection(db, 'leadChunks'),
-      where('ownerId', '==', uid),
-      limit(chunkCountNeeded)
-    );
-    const chunkSnap = await getDocs(chunkQ);
-    if (!chunkSnap.empty) {
-      const all: Lead[] = [];
-      for (const d of chunkSnap.docs) {
-        const chunkLeads = (d.data().leads || []) as Lead[];
-        indexChunkLeads(d.id, chunkLeads);
-        all.push(...chunkLeads);
-      }
-      return all.slice(0, maxCount);
-    }
-
-    // Fallback to legacy /leads collection
+    // PostgreSQL storage: query individual lead rows directly.
     const q = query(
       collection(db, 'leads'),
       where('ownerId', '==', uid),
@@ -628,7 +394,7 @@ export async function fetchWorkspaceLeadsSample(uid: string, maxCount = 500): Pr
     const snap = await getDocs(q);
     return sortByUpdatedDesc(snap.docs.map((d) => d.data() as Lead));
   } catch (err) {
-    handleFirestoreError(err, OperationType.LIST, 'leads');
+    handleStorageError(err, 'leads');
   }
 }
 
@@ -636,12 +402,12 @@ export async function fetchAllWorkspaceLeads(params: {
   uid: string;
   lists: LeadList[];
   onProgress?: (leadsSoFar: Lead[], loadedCount: number, totalExpected: number) => void;
-}): Promise<{ leads: Lead[]; quotaHit: boolean }> {
+}): Promise<{ leads: Lead[] }> {
   const { uid, lists, onProgress } = params;
   const totalExpected = lists.reduce((sum, l) => sum + (l.eligibleCount || 0), 0);
 
   if (lists.length === 0) {
-    return { leads: [], quotaHit: false };
+    return { leads: [] };
   }
 
   const cachedByList = await getCachedListsForUser(uid);
@@ -655,7 +421,6 @@ export async function fetchAllWorkspaceLeads(params: {
   }
 
   const leadsByList = new Map<string, Lead[]>();
-  const chunkMapByList = new Map<string, Record<string, string>>();
   const uncachedListIds = new Set<string>();
 
   for (const list of lists) {
@@ -669,10 +434,6 @@ export async function fetchAllWorkspaceLeads(params: {
 
     if (isCacheValid && cached) {
       leadsByList.set(list.id, cached.leads);
-      if (cached.chunkMap) {
-        chunkMapByList.set(list.id, cached.chunkMap);
-        hydrateChunkMappings(cached.chunkMap, cached.leads);
-      }
     } else if ((list.eligibleCount || 0) > 0) {
       uncachedListIds.add(list.id);
     } else {
@@ -692,7 +453,7 @@ export async function fetchAllWorkspaceLeads(params: {
   if (uncachedListIds.size === 0) {
     const all = combineOrdered();
     onProgress?.(all, all.length, totalExpected);
-    return { leads: all, quotaHit: false };
+    return { leads: all };
   }
 
   // Emit cached leads immediately before network fetch
@@ -701,200 +462,34 @@ export async function fetchAllWorkspaceLeads(params: {
     onProgress?.(initialCombined, initialCombined.length, totalExpected);
   }
 
-  if (usesPostgres) {
-    const queuedLists = lists.filter((list) => uncachedListIds.has(list.id));
-    let next = 0;
-    async function loadLists() {
-      while (next < queuedLists.length) {
-        const list = queuedLists[next++];
-        const loaded: Lead[] = [];
-        let cursor: QueryDocumentSnapshot<DocumentData> | undefined;
-        for (;;) {
-          const page = await getDocs(query(
-            collection(db, 'leads'), where('ownerId', '==', uid), where('listId', '==', list.id),
-            ...(cursor ? [startAfter(cursor)] : []), limit(1000),
-          ));
-          for (const row of page.docs) loaded.push(row.data() as Lead);
-          if (page.docs.length < 1000) break;
-          cursor = page.docs.at(-1);
-        }
-        leadsByList.set(list.id, loaded);
-        const combined = combineOrdered();
-        onProgress?.(combined, combined.length, totalExpected);
-        void saveCachedList({
-          uid, listId: list.id, eligibleCount: list.eligibleCount,
-          updatedAtMs: getListUpdatedMs(list), leads: loaded,
-        });
+  // PostgreSQL storage: load each uncached list's individual lead rows.
+  const queuedLists = lists.filter((list) => uncachedListIds.has(list.id));
+  let next = 0;
+  async function loadLists() {
+    while (next < queuedLists.length) {
+      const list = queuedLists[next++];
+      const loaded: Lead[] = [];
+      let cursor: QueryDocumentSnapshot<DocumentData> | undefined;
+      for (;;) {
+        const page = await getDocs(query(
+          collection(db, 'leads'), where('ownerId', '==', uid), where('listId', '==', list.id),
+          ...(cursor ? [startAfter(cursor)] : []), limit(1000),
+        ));
+        for (const row of page.docs) loaded.push(row.data() as Lead);
+        if (page.docs.length < 1000) break;
+        cursor = page.docs.at(-1);
       }
-    }
-    await Promise.all(Array.from({ length: Math.min(3, queuedLists.length) }, loadLists));
-    return { leads: combineOrdered(), quotaHit: false };
-  }
-
-  let quotaHit = false;
-  const fetchedLists = new Map<string, Lead[]>();
-  const fetchedChunkMaps = new Map<string, Record<string, string>>();
-  const chunkedListIds = new Set<string>();
-
-  // 1. Load all chunked lists efficiently (100 leads per doc read, single where clause -> zero composite index)
-  try {
-    let cursor: QueryDocumentSnapshot<DocumentData> | null = null;
-    let hasMoreChunks = true;
-    while (hasMoreChunks) {
-      const cq: Query<DocumentData> = cursor
-        ? query(
-            collection(db, 'leadChunks'),
-            where('ownerId', '==', uid),
-            startAfter(cursor),
-            limit(100)
-          )
-        : query(
-            collection(db, 'leadChunks'),
-            where('ownerId', '==', uid),
-            limit(100)
-          );
-      const cSnap: QuerySnapshot<DocumentData> = await getDocs(cq);
-      if (cSnap.empty) {
-        hasMoreChunks = false;
-        break;
-      }
-
-      for (const d of cSnap.docs) {
-        const data = d.data();
-        const listId = String(data.listId || '');
-        if (!uncachedListIds.has(listId)) continue;
-        chunkedListIds.add(listId);
-        const chunkLeads = (data.leads || []) as Lead[];
-        indexChunkLeads(d.id, chunkLeads);
-
-        const existing = fetchedLists.get(listId) || [];
-        existing.push(...chunkLeads);
-        fetchedLists.set(listId, existing);
-
-        const cmap = fetchedChunkMaps.get(listId) || {};
-        for (const l of chunkLeads) cmap[l.id] = d.id;
-        fetchedChunkMaps.set(listId, cmap);
-
-        leadsByList.set(listId, existing);
-      }
-
-      const combinedNow = combineOrdered();
-      onProgress?.(combinedNow, combinedNow.length, totalExpected);
-
-      if (cSnap.docs.length < 100) {
-        hasMoreChunks = false;
-      } else {
-        cursor = cSnap.docs[cSnap.docs.length - 1];
-      }
-    }
-  } catch (err) {
-    if (isFirestoreQuotaError(err)) {
-      quotaHit = true;
-    } else {
-      handleFirestoreError(err, OperationType.LIST, 'leadChunks');
-    }
-  }
-
-  // Save any complete chunked lists to IndexedDB
-  for (const listId of chunkedListIds) {
-    const listObj = lists.find((l) => l.id === listId);
-    const listLeads = fetchedLists.get(listId) || [];
-    if (listObj && (!quotaHit || listLeads.length >= listObj.eligibleCount)) {
+      leadsByList.set(list.id, loaded);
+      const combined = combineOrdered();
+      onProgress?.(combined, combined.length, totalExpected);
       void saveCachedList({
-        uid,
-        listId,
-        eligibleCount: listObj.eligibleCount,
-        updatedAtMs: getListUpdatedMs(listObj) || Date.now(),
-        leads: listLeads,
-        chunkMap: fetchedChunkMaps.get(listId),
+        uid, listId: list.id, eligibleCount: list.eligibleCount,
+        updatedAtMs: getListUpdatedMs(list), leads: loaded,
       });
     }
   }
-
-  // Determine which uncached lists still need legacy /leads fetch
-  const remainingLegacyListIds = new Set<string>();
-  for (const listId of uncachedListIds) {
-    if (!chunkedListIds.has(listId)) {
-      remainingLegacyListIds.add(listId);
-    }
-  }
-
-  // 2. Load legacy individual /leads docs if needed (single where clause -> zero composite index)
-  if (remainingLegacyListIds.size > 0 && !quotaHit) {
-    try {
-      let cursor: QueryDocumentSnapshot<DocumentData> | null = null;
-      let hasMoreLegacy = true;
-      const legacyBatchSize = 1000;
-
-      while (hasMoreLegacy) {
-        const lq: Query<DocumentData> = cursor
-          ? query(
-              collection(db, 'leads'),
-              where('ownerId', '==', uid),
-              startAfter(cursor),
-              limit(legacyBatchSize)
-            )
-          : query(
-              collection(db, 'leads'),
-              where('ownerId', '==', uid),
-              limit(legacyBatchSize)
-            );
-        const snap: QuerySnapshot<DocumentData> = await getDocs(lq);
-        if (snap.empty) {
-          hasMoreLegacy = false;
-          break;
-        }
-
-        for (const d of snap.docs) {
-          const lead = d.data() as Lead;
-          if (!remainingLegacyListIds.has(lead.listId)) continue;
-          const existing = fetchedLists.get(lead.listId) || [];
-          existing.push(lead);
-          fetchedLists.set(lead.listId, existing);
-          leadsByList.set(lead.listId, existing);
-        }
-
-        const combinedNow = combineOrdered();
-        onProgress?.(combinedNow, combinedNow.length, totalExpected);
-
-        // Check if we already satisfied all expected legacy leads
-        const allSatisfied = Array.from(remainingLegacyListIds).every((lid) => {
-          const target = lists.find((l) => l.id === lid);
-          const got = fetchedLists.get(lid)?.length || 0;
-          return target ? got >= target.eligibleCount : true;
-        });
-
-        if (snap.docs.length < legacyBatchSize || (allSatisfied && remainingLegacyListIds.size === lists.filter((l) => !chunkedListIds.has(l.id) && (l.eligibleCount || 0) > 0).length)) {
-          hasMoreLegacy = false;
-        } else {
-          cursor = snap.docs[snap.docs.length - 1];
-        }
-      }
-    } catch (err) {
-      if (isFirestoreQuotaError(err)) {
-        quotaHit = true;
-      } else {
-        handleFirestoreError(err, OperationType.LIST, 'leads');
-      }
-    }
-
-    // Persist completed legacy lists to IndexedDB so future reloads cost 0 lead reads
-    for (const listId of remainingLegacyListIds) {
-      const listObj = lists.find((l) => l.id === listId);
-      const listLeads = fetchedLists.get(listId) || [];
-      if (listObj && listLeads.length > 0 && (!quotaHit || listLeads.length >= listObj.eligibleCount)) {
-        void saveCachedList({
-          uid,
-          listId,
-          eligibleCount: listObj.eligibleCount,
-          updatedAtMs: getListUpdatedMs(listObj) || Date.now(),
-          leads: listLeads,
-        });
-      }
-    }
-  }
-
-  return { leads: combineOrdered(), quotaHit };
+  await Promise.all(Array.from({ length: Math.min(3, queuedLists.length) }, loadLists));
+  return { leads: combineOrdered() };
 }
 
 export async function updateLeadFields(
@@ -914,44 +509,19 @@ export async function updateLeadFields(
   >
 ): Promise<void> {
   try {
-    const chunkId = leadIdToChunkId.get(leadId);
-    if (chunkId) {
-      let existingLeads = chunkDocLeadsCache.get(chunkId);
-      if (!existingLeads) {
-        const snap = await getDoc(doc(db, 'leadChunks', chunkId));
-        if (snap.exists()) {
-          existingLeads = (snap.data().leads || []) as Lead[];
-        }
-      }
-      if (existingLeads) {
-        const sanitizedPatch = {
-          ...patch,
-          ...(patch.tags ? { tags: patch.tags.slice(0, 20) } : {}),
-        };
-        const nextLeads = existingLeads.map((l) =>
-          l.id === leadId ? { ...l, ...sanitizedPatch } : l
-        );
-        indexChunkLeads(chunkId, nextLeads);
-        await updateDoc(doc(db, 'leadChunks', chunkId), {
-          leads: nextLeads,
-          count: nextLeads.length,
-          updatedAt: serverTimestamp(),
-        });
-        return;
-      }
-    }
-
+    // PostgreSQL storage: leads are individual rows, so a field update is a
+    // single-row write.
     await updateDoc(doc(db, 'leads', leadId), {
       ...patch,
       ...(patch.tags ? { tags: patch.tags.slice(0, 20) } : {}),
       updatedAt: serverTimestamp(),
     });
   } catch (err) {
-    handleFirestoreError(err, OperationType.UPDATE, `leads/${leadId}`);
+    handleStorageError(err, `leads/${leadId}`);
   }
 }
 
-// --- Sender Accounts (WhatsApp + Gmail persisted in Firestore) ---
+// --- Sender Accounts (WhatsApp + Gmail, stored in PostgreSQL) ---
 export async function listSenderAccounts(uid: string): Promise<SenderAccount[]> {
   try {
     const q = query(
@@ -962,7 +532,7 @@ export async function listSenderAccounts(uid: string): Promise<SenderAccount[]> 
     const snap = await getDocs(q);
     return sortByCreatedDesc(snap.docs.map((d) => d.data() as SenderAccount));
   } catch (err) {
-    handleFirestoreError(err, OperationType.LIST, 'senderAccounts');
+    handleStorageError(err, 'senderAccounts');
   }
 }
 
@@ -984,7 +554,7 @@ export async function createSenderAccount(
     });
     return account;
   } catch (err) {
-    handleFirestoreError(err, OperationType.CREATE, `senderAccounts/${id}`);
+    handleStorageError(err, `senderAccounts/${id}`);
   }
 }
 
@@ -1013,7 +583,7 @@ export async function updateSenderAccount(
       updatedAt: serverTimestamp(),
     });
   } catch (err) {
-    handleFirestoreError(err, OperationType.UPDATE, `senderAccounts/${accountId}`);
+    handleStorageError(err, `senderAccounts/${accountId}`);
   }
 }
 
@@ -1021,7 +591,7 @@ export async function deleteSenderAccount(accountId: string): Promise<void> {
   try {
     await deleteDoc(doc(db, 'senderAccounts', accountId));
   } catch (err) {
-    handleFirestoreError(err, OperationType.DELETE, `senderAccounts/${accountId}`);
+    handleStorageError(err, `senderAccounts/${accountId}`);
   }
 }
 
@@ -1036,7 +606,7 @@ export async function listCampaigns(uid: string): Promise<Campaign[]> {
     const snap = await getDocs(q);
     return sortByCreatedDesc(snap.docs.map((d) => d.data() as Campaign));
   } catch (err) {
-    handleFirestoreError(err, OperationType.LIST, 'campaigns');
+    handleStorageError(err, 'campaigns');
   }
 }
 
@@ -1059,7 +629,7 @@ export async function createCampaign(
     });
     return docData;
   } catch (err) {
-    handleFirestoreError(err, OperationType.CREATE, `campaigns/${id}`);
+    handleStorageError(err, `campaigns/${id}`);
   }
 }
 
@@ -1073,7 +643,7 @@ export async function updateCampaign(
       updatedAt: serverTimestamp(),
     });
   } catch (err) {
-    handleFirestoreError(err, OperationType.UPDATE, `campaigns/${campaignId}`);
+    handleStorageError(err, `campaigns/${campaignId}`);
   }
 }
 
@@ -1088,7 +658,7 @@ export async function listPipelines(uid: string): Promise<Pipeline[]> {
     const snap = await getDocs(q);
     return sortByCreatedDesc(snap.docs.map((d) => d.data() as Pipeline));
   } catch (err) {
-    handleFirestoreError(err, OperationType.LIST, 'pipelines');
+    handleStorageError(err, 'pipelines');
   }
 }
 
@@ -1110,7 +680,7 @@ export async function createPipeline(
     });
     return docData;
   } catch (err) {
-    handleFirestoreError(err, OperationType.CREATE, `pipelines/${id}`);
+    handleStorageError(err, `pipelines/${id}`);
   }
 }
 
@@ -1124,7 +694,7 @@ export async function updatePipeline(
       updatedAt: serverTimestamp(),
     });
   } catch (err) {
-    handleFirestoreError(err, OperationType.UPDATE, `pipelines/${pipelineId}`);
+    handleStorageError(err, `pipelines/${pipelineId}`);
   }
 }
 
@@ -1132,7 +702,7 @@ export async function deletePipeline(pipelineId: string): Promise<void> {
   try {
     await deleteDoc(doc(db, 'pipelines', pipelineId));
   } catch (err) {
-    handleFirestoreError(err, OperationType.DELETE, `pipelines/${pipelineId}`);
+    handleStorageError(err, `pipelines/${pipelineId}`);
   }
 }
 
@@ -1147,7 +717,7 @@ export async function listOutreachLogs(uid: string, maxRows = 5000): Promise<Out
     const snap = await getDocs(q);
     return sortByCreatedDesc(snap.docs.map((d) => d.data() as OutreachLog));
   } catch (err) {
-    handleFirestoreError(err, OperationType.LIST, 'outreachLogs');
+    handleStorageError(err, 'outreachLogs');
   }
 }
 
@@ -1169,7 +739,7 @@ export async function createOutreachLog(
     });
     return log;
   } catch (err) {
-    handleFirestoreError(err, OperationType.CREATE, `outreachLogs/${id}`);
+    handleStorageError(err, `outreachLogs/${id}`);
   }
 }
 
@@ -1184,7 +754,7 @@ export async function listConversations(uid: string): Promise<Conversation[]> {
     const snap = await getDocs(q);
     return sortByUpdatedDesc(snap.docs.map((d) => d.data() as Conversation));
   } catch (err) {
-    handleFirestoreError(err, OperationType.LIST, 'conversations');
+    handleStorageError(err, 'conversations');
   }
 }
 
@@ -1220,7 +790,7 @@ export async function upsertConversation(
     }
     return full;
   } catch (err) {
-    handleFirestoreError(err, OperationType.WRITE, `conversations/${convId}`);
+    handleStorageError(err, `conversations/${convId}`);
   }
 }
 
@@ -1237,7 +807,7 @@ export async function listConversationMessages(
     const snap = await getDocs(q);
     return sortByCreatedAsc(snap.docs.map((d) => d.data() as ConversationMessage));
   } catch (err) {
-    handleFirestoreError(err, OperationType.LIST, `conversations/${convId}/messages`);
+    handleStorageError(err, `conversations/${convId}/messages`);
   }
 }
 
@@ -1262,6 +832,6 @@ export async function addConversationMessage(
     });
     return msg;
   } catch (err) {
-    handleFirestoreError(err, OperationType.CREATE, `conversations/${convId}/messages/${id}`);
+    handleStorageError(err, `conversations/${convId}/messages/${id}`);
   }
 }

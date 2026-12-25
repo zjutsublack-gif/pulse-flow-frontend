@@ -21,6 +21,7 @@ import {
 } from 'lucide-react';
 import { useWorkspace } from '../context/WorkspaceContext.tsx';
 import { renderTemplateForLead } from '../utils/spintax.ts';
+import { normalizePhoneKey } from '../utils/phone.ts';
 import type { Pipeline, PipelineEdge, PipelineNode, PipelineNodeType } from '../types/index.ts';
 
 const DEFAULT_NODES: PipelineNode[] = [
@@ -205,7 +206,11 @@ export function AutomationsPage() {
     if (!excludeContacted) return matchedLeads.filter((l) => !l.doNotContact);
     return matchedLeads.filter((l) => {
       if (l.doNotContact) return false;
-      const hasContactedPhone = l.phoneE164 && contactedIdentifiersSet.has(l.phoneE164.toLowerCase());
+      const phoneKey = normalizePhoneKey(l.phoneE164);
+      const hasContactedPhone = Boolean(l.phoneE164) && (
+        contactedIdentifiersSet.has(l.phoneE164.toLowerCase()) ||
+        (phoneKey ? contactedIdentifiersSet.has(phoneKey) : false)
+      );
       const hasContactedEmail = l.emailPrimary && contactedIdentifiersSet.has(l.emailPrimary.toLowerCase());
       return !hasContactedPhone && !hasContactedEmail;
     });

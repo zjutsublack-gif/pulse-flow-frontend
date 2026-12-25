@@ -7,7 +7,6 @@ import { SignInScreen } from './components/SignInScreen.tsx';
 import { DashboardPage } from './pages/DashboardPage.tsx';
 import type { NavPage } from './types/index.ts';
 
-const WorkspaceMigrationPage = lazy(() => import('./pages/WorkspaceMigrationPage').then((module) => ({ default: module.WorkspaceMigrationPage })));
 const PipelinePage = lazy(() => import('./pages/PipelinePage.tsx').then((module) => ({ default: module.PipelinePage })));
 const ClientsPage = lazy(() => import('./pages/ClientsPage.tsx').then((module) => ({ default: module.ClientsPage })));
 const LeadsPage = lazy(() => import('./pages/LeadsPage.tsx').then((module) => ({ default: module.LeadsPage })));
@@ -152,7 +151,6 @@ function GmailConnectionResult() {
 
 export default function App() {
   const path = window.location.pathname.replace(/\/$/, '');
-  if (path === "/workspace-migration") return <ErrorBoundary><Suspense fallback={<LoadingView />}><WorkspaceMigrationPage /></Suspense></ErrorBoundary>;
   if (path === '/gmail-connect-result') return <GmailConnectionResult />;
   if (path === '/privacy') return <LegalPage document="privacy" />;
   if (path === '/terms') return <LegalPage document="terms" />;

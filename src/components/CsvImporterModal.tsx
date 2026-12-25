@@ -11,7 +11,6 @@ import {
 } from 'lucide-react';
 import { parseGoogleMapsCsv, type ParsedCsvSummary } from '../utils/csvParser.ts';
 import { createLeadListWithLeads, deleteLeadListAndLeads } from '../lib/firestore.ts';
-import { FIRESTORE_UPGRADE_URL } from '../lib/firebase.ts';
 import { useWorkspace } from '../context/WorkspaceContext.tsx';
 
 interface CsvImporterModalProps {
@@ -168,7 +167,7 @@ export function CsvImporterModal({
 
       partialListIdRef.current = null;
       abortControllerRef.current = null;
-      registerImportedList(result.list, result.leads, result.chunkMap);
+      registerImportedList(result.list, result.leads);
       notify(
         `Imported ${summary.eligibleLeads.length.toLocaleString()} leads into "${result.list.name}"`,
         'success'
@@ -454,23 +453,13 @@ export function CsvImporterModal({
                 <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
                 <span>{error}</span>
               </div>
-              {error.toLowerCase().includes('quota') && (
-                <a
-                  href={FIRESTORE_UPGRADE_URL}
-                  target="_blank"
-                  rel="noreferrer"
-                  className="inline-block pl-6 font-semibold text-[#5B5CE6] underline hover:text-[#494AD5]"
-                >
-                  Open Firestore Database &amp; Upgrade Plan →
-                </a>
-              )}
             </div>
           )}
 
           {importing && (
             <div className="space-y-1.5">
               <div className="flex justify-between text-xs font-medium text-zinc-600 tabular-nums">
-                <span>Saving leads to Firestore...</span>
+                <span>Saving leads...</span>
                 <span>
                   {progress.saved.toLocaleString()} / {progress.total.toLocaleString()}
                 </span>
