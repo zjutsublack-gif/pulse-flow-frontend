@@ -135,6 +135,8 @@ export type PipelineNodeType =
   | 'whatsapp_sender'
   | 'gmail_sender'
   | 'wait_followup'
+  | 'delay'
+  | 'condition'
   | 'crm_sync';
 
 export interface PipelineNode {
@@ -169,6 +171,10 @@ export interface Pipeline {
   selectedAccountIds: string[];
   nodes: PipelineNode[];
   edges: PipelineEdge[];
+  /** Maximum leads a single workflow run may enqueue. */
+  sendLimit?: number;
+  /** Aggregate pacing target enforced by the workflow worker. */
+  emailsPerHour?: number;
   runsCount: number;
   createdAt?: any;
   updatedAt?: any;
